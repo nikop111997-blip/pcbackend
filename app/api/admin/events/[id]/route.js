@@ -11,103 +11,99 @@ const ALLOWED_STATUSES = [
   "COMPLETED",
 ];
 
-async function getEventStats(db, eventId) {
-  const memberRegistrations =
-    await db
-      .collection("event_registrations")
-      .countDocuments({
-        eventId,
+const ACTIVE_REGISTRATION_STATUSES = [
+  "REGISTERED",
+  "ATTENDED",
+];
 
-        status: {
-          $in: [
-            "REGISTERED",
-            "ATTENDED",
-          ],
-        },
-      });
+const ACTIVE_GUEST_STATUSES = [
+  "RESERVED",
+  "ATTENDED",
+];
 
-  const guestReservations =
-    await db
-      .collection("event_registrations")
-      .countDocuments({
-        eventId,
+function serializeEvent(event, club = null) {
+  return {
+    ...event,
+    _id: event._id.toString(),
+    clubId: event.clubId?.toString() || null,
+    club: club
+      ? {
+          _id: club._id.toString(),
+          name: club.name || "",
+        }
+      : null,
+    createdBy: event.createdBy?.toString?.() || null,
+  };
+}
 
-        status: {
-          $in: [
-            "REGISTERED",
-            "ATTENDED",
-          ],
-        },
+async function getEventStats(db, eventId, capacity = 0) {
+  const [
+    memberRegistrations,
+    guestReservations,
+    attendedMembers,
+    attendedGuests,
+  ] = await Promise.all([
+    db.collection("event_registrations").countDocuments({
+      eventId,
+      status: { $in: ACTIVE_REGISTRATION_STATUSES },
+    }),
 
-        "guest.enabled": true,
+    db.collection("event_registrations").countDocuments({
+      eventId,
+      status: { $in: ACTIVE_REGISTRATION_STATUSES },
+      "guest.enabled": true,
+      "guest.status": { $in: ACTIVE_GUEST_STATUSES },
+    }),
 
-        "guest.status": {
-          $in: [
-            "RESERVED",
-            "ATTENDED",
-          ],
-        },
-      });
+    db.collection("attendance").countDocuments({
+      eventId,
+      type: "EVENT",
+      status: "PRESENT",
+    }),
 
-  const attendedMembers =
-    await db
-      .collection("attendance")
-      .countDocuments({
-        eventId,
-
-        type: "EVENT",
-
-        status: "PRESENT",
-      });
-
-  const attendedGuests =
-    await db
-      .collection("attendance")
-      .countDocuments({
-        eventId,
-
-        type: "GUEST_PASS",
-
-        status: "PRESENT",
-      });
+    db.collection("attendance").countDocuments({
+      eventId,
+      type: "GUEST_PASS",
+      status: "PRESENT",
+    }),
+  ]);
 
   const registeredCount =
-    memberRegistrations +
-    guestReservations;
+    memberRegistrations + guestReservations;
 
   const attendedCount =
-    attendedMembers +
-    attendedGuests;
+    attendedMembers + attendedGuests;
 
   return {
     memberRegistrations,
-
     guestReservations,
-
     registeredCount,
-
     availableCount: Math.max(
-      Number(eventCapacityFallback || 0) -
-        registeredCount,
+      Number(capacity || 0) - registeredCount,
       0
     ),
-
     attendedMembers,
-
     attendedGuests,
-
     attendedCount,
   };
+}
+
+async function getEventClub(db, event) {
+  if (!event.clubId) {
+    return null;
+  }
+
+  return db.collection("clubs").findOne(
+    { _id: event.clubId },
+    { projection: { name: 1 } }
+  );
 }
 
 /*
  * GET
  * /api/admin/events/[id]
  */
-export async function GET(
-  request,
-  { params }
-) {
+export async function GET(request, { params }) {
   try {
     const session = await auth();
 
@@ -123,10 +119,7 @@ export async function GET(
 
     const { id } = await params;
 
-    if (
-      !id ||
-      !ObjectId.isValid(id)
-    ) {
+    if (!id || !ObjectId.isValid(id)) {
       return NextResponse.json(
         {
           success: false,
@@ -138,10 +131,9 @@ export async function GET(
 
     const db = await getDB();
 
-    const event =
-      await db.collection("events").findOne({
-        _id: new ObjectId(id),
-      });
+    const event = await db.collection("events").findOne({
+      _id: new ObjectId(id),
+    });
 
     if (!event) {
       return NextResponse.json(
@@ -153,116 +145,25 @@ export async function GET(
       );
     }
 
-    const eventId = event._id;
-
-    const memberRegistrations =
-      await db
-        .collection("event_registrations")
-        .countDocuments({
-          eventId,
-
-          status: {
-            $in: [
-              "REGISTERED",
-              "ATTENDED",
-            ],
-          },
-        });
-
-    const guestReservations =
-      await db
-        .collection("event_registrations")
-        .countDocuments({
-          eventId,
-
-          status: {
-            $in: [
-              "REGISTERED",
-              "ATTENDED",
-            ],
-          },
-
-          "guest.enabled": true,
-
-          "guest.status": {
-            $in: [
-              "RESERVED",
-              "ATTENDED",
-            ],
-          },
-        });
-
-    const attendedMembers =
-      await db
-        .collection("attendance")
-        .countDocuments({
-          eventId,
-
-          type: "EVENT",
-
-          status: "PRESENT",
-        });
-
-    const attendedGuests =
-      await db
-        .collection("attendance")
-        .countDocuments({
-          eventId,
-
-          type: "GUEST_PASS",
-
-          status: "PRESENT",
-        });
-
-    const registeredCount =
-      memberRegistrations +
-      guestReservations;
-
-    const attendedCount =
-      attendedMembers +
-      attendedGuests;
-
-    const capacity = Number(
-      event.capacity || 0
-    );
+    const [club, stats] = await Promise.all([
+      getEventClub(db, event),
+      getEventStats(
+        db,
+        event._id,
+        Number(event.capacity || 0)
+      ),
+    ]);
 
     return NextResponse.json({
       success: true,
-
       event: {
-        ...event,
-
-        _id: event._id.toString(),
-
-        createdBy:
-          event.createdBy?.toString?.() ||
-          null,
-
-        capacity,
-
-        memberRegistrations,
-
-        guestReservations,
-
-        registeredCount,
-
-        availableCount: Math.max(
-          capacity - registeredCount,
-          0
-        ),
-
-        attendedMembers,
-
-        attendedGuests,
-
-        attendedCount,
+        ...serializeEvent(event, club),
+        capacity: Number(event.capacity || 0),
+        ...stats,
       },
     });
   } catch (error) {
-    console.error(
-      "ADMIN EVENT GET ERROR:",
-      error
-    );
+    console.error("ADMIN EVENT GET ERROR:", error);
 
     return NextResponse.json(
       {
@@ -278,10 +179,7 @@ export async function GET(
  * PATCH
  * /api/admin/events/[id]
  */
-export async function PATCH(
-  request,
-  { params }
-) {
+export async function PATCH(request, { params }) {
   try {
     const session = await auth();
 
@@ -297,10 +195,7 @@ export async function PATCH(
 
     const { id } = await params;
 
-    if (
-      !id ||
-      !ObjectId.isValid(id)
-    ) {
+    if (!id || !ObjectId.isValid(id)) {
       return NextResponse.json(
         {
           success: false,
@@ -312,12 +207,14 @@ export async function PATCH(
 
     const db = await getDB();
 
+    const eventsCollection = db.collection("events");
+    const clubsCollection = db.collection("clubs");
+
     const eventId = new ObjectId(id);
 
-    const existingEvent =
-      await db.collection("events").findOne({
-        _id: eventId,
-      });
+    const existingEvent = await eventsCollection.findOne({
+      _id: eventId,
+    });
 
     if (!existingEvent) {
       return NextResponse.json(
@@ -330,21 +227,16 @@ export async function PATCH(
     }
 
     const body = await request.json();
-
     const update = {};
 
     if (body.name !== undefined) {
-      const name =
-        body.name
-          ?.toString()
-          .trim() || "";
+      const name = body.name?.toString().trim() || "";
 
       if (!name) {
         return NextResponse.json(
           {
             success: false,
-            message:
-              "Event name cannot be empty.",
+            message: "Event name cannot be empty.",
           },
           { status: 400 }
         );
@@ -353,122 +245,143 @@ export async function PATCH(
       update.name = name;
     }
 
-    if (
-      body.description !== undefined
-    ) {
+    if (body.description !== undefined) {
       update.description =
-        body.description
-          ?.toString()
-          .trim() || "";
+        body.description?.toString().trim() || "";
     }
 
     if (body.date !== undefined) {
-      update.date =
-        body.date
-          ?.toString()
-          .trim() || "";
-    }
+      const date = body.date?.toString().trim() || "";
 
-    if (
-      body.startTime !== undefined
-    ) {
-      update.startTime =
-        body.startTime
-          ?.toString()
-          .trim() || "";
-    }
-
-    if (
-      body.endTime !== undefined
-    ) {
-      update.endTime =
-        body.endTime
-          ?.toString()
-          .trim() || "";
-    }
-
-    if (
-      body.location !== undefined
-    ) {
-      update.location =
-        body.location
-          ?.toString()
-          .trim() || "";
-    }
-
-    /*
-     * Capacity cannot be lower than
-     * currently occupied seats.
-     */
-    if (body.capacity !== undefined) {
-      const capacity = Number(
-        body.capacity
-      );
-
-      if (
-        !Number.isInteger(capacity) ||
-        capacity <= 0
-      ) {
+      if (!date) {
         return NextResponse.json(
           {
             success: false,
-            message:
-              "Capacity must be a positive number.",
+            message: "Event date cannot be empty.",
           },
           { status: 400 }
         );
       }
 
-      const memberRegistrations =
-        await db
-          .collection("event_registrations")
-          .countDocuments({
-            eventId,
+      update.date = date;
+    }
 
-            status: {
-              $in: [
-                "REGISTERED",
-                "ATTENDED",
-              ],
-            },
-          });
+    if (body.startTime !== undefined) {
+      const startTime =
+        body.startTime?.toString().trim() || "";
 
-      const guestReservations =
-        await db
-          .collection("event_registrations")
-          .countDocuments({
-            eventId,
-
-            status: {
-              $in: [
-                "REGISTERED",
-                "ATTENDED",
-              ],
-            },
-
-            "guest.enabled": true,
-
-            "guest.status": {
-              $in: [
-                "RESERVED",
-                "ATTENDED",
-              ],
-            },
-          });
-
-      const occupied =
-        memberRegistrations +
-        guestReservations;
-
-      if (capacity < occupied) {
+      if (!startTime) {
         return NextResponse.json(
           {
             success: false,
+            message: "Start time cannot be empty.",
+          },
+          { status: 400 }
+        );
+      }
 
-            message:
-              `Capacity cannot be lower than current occupied seats (${occupied}).`,
+      update.startTime = startTime;
+    }
 
-            occupied,
+    if (body.endTime !== undefined) {
+      const endTime =
+        body.endTime?.toString().trim() || "";
+
+      if (!endTime) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "End time cannot be empty.",
+          },
+          { status: 400 }
+        );
+      }
+
+      update.endTime = endTime;
+    }
+
+    if (body.location !== undefined) {
+      const location =
+        body.location?.toString().trim() || "";
+
+      if (!location) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Event location cannot be empty.",
+          },
+          { status: 400 }
+        );
+      }
+
+      update.location = location;
+    }
+
+    /*
+     * Update associated club.
+     * Send clubId as a string from the frontend.
+     */
+    if (body.clubId !== undefined) {
+      const clubId = body.clubId?.toString().trim() || "";
+
+      if (!ObjectId.isValid(clubId)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "A valid club is required.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const clubObjectId = new ObjectId(clubId);
+
+      const club = await clubsCollection.findOne(
+        { _id: clubObjectId },
+        { projection: { name: 1 } }
+      );
+
+      if (!club) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Selected club was not found.",
+          },
+          { status: 404 }
+        );
+      }
+
+      update.clubId = clubObjectId;
+    }
+
+    /*
+     * Validate capacity against occupied seats.
+     */
+    if (body.capacity !== undefined) {
+      const capacity = Number(body.capacity);
+
+      if (!Number.isInteger(capacity) || capacity <= 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Capacity must be a positive number.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const stats = await getEventStats(
+        db,
+        eventId,
+        Number(existingEvent.capacity || 0)
+      );
+
+      if (capacity < stats.registeredCount) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Capacity cannot be lower than current occupied seats (${stats.registeredCount}).`,
+            occupied: stats.registeredCount,
           },
           { status: 400 }
         );
@@ -478,16 +391,11 @@ export async function PATCH(
     }
 
     if (body.status !== undefined) {
-      if (
-        !ALLOWED_STATUSES.includes(
-          body.status
-        )
-      ) {
+      if (!ALLOWED_STATUSES.includes(body.status)) {
         return NextResponse.json(
           {
             success: false,
-            message:
-              "Invalid event status.",
+            message: "Invalid event status.",
           },
           { status: 400 }
         );
@@ -498,44 +406,35 @@ export async function PATCH(
 
     update.updatedAt = new Date();
 
-    await db
-      .collection("events")
-      .updateOne(
-        {
-          _id: eventId,
-        },
-        {
-          $set: update,
-        }
-      );
+    await eventsCollection.updateOne(
+      { _id: eventId },
+      { $set: update }
+    );
 
-    const updatedEvent =
-      await db.collection("events").findOne({
-        _id: eventId,
-      });
+    const updatedEvent = await eventsCollection.findOne({
+      _id: eventId,
+    });
+
+    const [club, stats] = await Promise.all([
+      getEventClub(db, updatedEvent),
+      getEventStats(
+        db,
+        eventId,
+        Number(updatedEvent.capacity || 0)
+      ),
+    ]);
 
     return NextResponse.json({
       success: true,
-
-      message:
-        "Event updated successfully.",
-
+      message: "Event updated successfully.",
       event: {
-        ...updatedEvent,
-
-        _id:
-          updatedEvent._id.toString(),
-
-        createdBy:
-          updatedEvent.createdBy
-            ?.toString?.() || null,
+        ...serializeEvent(updatedEvent, club),
+        capacity: Number(updatedEvent.capacity || 0),
+        ...stats,
       },
     });
   } catch (error) {
-    console.error(
-      "ADMIN EVENT UPDATE ERROR:",
-      error
-    );
+    console.error("ADMIN EVENT UPDATE ERROR:", error);
 
     return NextResponse.json(
       {
@@ -553,10 +452,7 @@ export async function PATCH(
  *
  * Soft delete = CANCELLED
  */
-export async function DELETE(
-  request,
-  { params }
-) {
+export async function DELETE(request, { params }) {
   try {
     const session = await auth();
 
@@ -572,10 +468,7 @@ export async function DELETE(
 
     const { id } = await params;
 
-    if (
-      !id ||
-      !ObjectId.isValid(id)
-    ) {
+    if (!id || !ObjectId.isValid(id)) {
       return NextResponse.json(
         {
           success: false,
@@ -587,25 +480,17 @@ export async function DELETE(
 
     const db = await getDB();
 
-    const result =
-      await db
-        .collection("events")
-        .updateOne(
-          {
-            _id: new ObjectId(id),
-          },
-          {
-            $set: {
-              status: "CANCELLED",
+    const result = await db.collection("events").updateOne(
+      { _id: new ObjectId(id) },
+      {
+        $set: {
+          status: "CANCELLED",
+          updatedAt: new Date(),
+        },
+      }
+    );
 
-              updatedAt: new Date(),
-            },
-          }
-        );
-
-    if (
-      result.matchedCount === 0
-    ) {
+    if (result.matchedCount === 0) {
       return NextResponse.json(
         {
           success: false,
@@ -617,21 +502,15 @@ export async function DELETE(
 
     return NextResponse.json({
       success: true,
-
-      message:
-        "Event cancelled successfully.",
+      message: "Event cancelled successfully.",
     });
   } catch (error) {
-    console.error(
-      "ADMIN EVENT DELETE ERROR:",
-      error
-    );
+    console.error("ADMIN EVENT DELETE ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-        message:
-          "Failed to cancel event.",
+        message: "Failed to cancel event.",
       },
       { status: 500 }
     );

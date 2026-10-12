@@ -1,1576 +1,944 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { QRCodeSVG } from "qrcode.react";
 import {
-  Search,
-  RefreshCw,
-  Ticket,
-  CheckCircle2,
-  Clock,
-  User,
-  Phone,
-  Mail,
-  QrCode,
-  Printer,
-  Download,
-  X,
-  ScanLine,
-  AlertCircle,
-  ChevronLeft,
+  CalendarDays,
+  Check,
   ChevronRight,
+  Clock3,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Phone,
+  QrCode,
+  Search,
+  Share2,
+  Tag,
+  UserPlus,
+  UserRound,
+  Users,
+  X,
 } from "lucide-react";
 
-import { QRCodeCanvas } from "qrcode.react";
+/* =========================================================
+   THEME TOKENS  (light, solid surfaces, no blur)
+   lime   #B9D63B  primary action / progress
+   purple #6a3f9e  brand
+   ink    #24112f  text
+   line   #ECE6F3  borders
+   tint   #F7F3FB  soft purple wash
+========================================================= */
 
-export default function GuestPassesClient() {
-  const [passes, setPasses] = useState([]);
+const CARD =
+  "rounded-3xl border border-[#ECE6F3] bg-white shadow-[0_1px_2px_rgba(36,17,47,0.04),0_8px_24px_-12px_rgba(106,63,158,0.12)]";
 
+const SOFT_BOX = "rounded-2xl border border-[#ECE6F3] bg-[#FAF8FD]";
+
+const ICON_TILE =
+  "flex shrink-0 items-center justify-center rounded-xl bg-[#F1EAF8] text-[#6a3f9e]";
+
+const LIME_TILE =
+  "flex shrink-0 items-center justify-center rounded-xl bg-[#B9D63B] text-[#1E2A00]";
+
+const LIME_BTN =
+  "inline-flex items-center justify-center gap-2 rounded-full bg-[#B9D63B] px-6 py-3 text-sm font-semibold text-[#1E2A00] shadow-[0_1px_2px_rgba(88,112,0,0.25)] transition hover:bg-[#c6e04a] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#B9D63B]/40 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50";
+
+const OUTLINE_BTN =
+  "flex items-center justify-center gap-1.5 rounded-full border border-[#E3DAEE] bg-white font-semibold transition hover:bg-[#F7F3FB] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#6a3f9e]/15 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40";
+
+const STATUS_CONFIG = {
+  INVITED: {
+    label: "Invited",
+    className: "bg-[#F1EAF8] text-[#5a3a80]",
+    dot: "bg-[#9a86ab]",
+  },
+  REGISTERED: {
+    label: "Registered",
+    className: "bg-[#E6D9F3] text-[#4B176B]",
+    dot: "bg-[#6a3f9e]",
+  },
+  ATTENDED: {
+    label: "Attended",
+    className: "bg-[#EDF5C8] text-[#44590d]",
+    dot: "bg-[#769000]",
+  },
+  MEMBER: {
+    label: "Member",
+    className: "bg-[#B9D63B] text-[#1E2A00]",
+    dot: "bg-[#1E2A00]",
+  },
+  CANCELLED: {
+    label: "Cancelled",
+    className: "bg-red-50 text-red-600",
+    dot: "bg-red-400",
+  },
+};
+
+function formatDate(date) {
+  if (!date) return "Date not available";
+
+  const parsed = new Date(date);
+
+  if (Number.isNaN(parsed.getTime())) return "Date not available";
+
+  return parsed.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getMilestone(successfulReferrals) {
+  if (successfulReferrals >= 100) {
+    return {
+      title: "Purple Ambassador",
+      icon: "👑",
+      target: 100,
+      description: "You've reached the Purple Ambassador level.",
+    };
+  }
+
+  if (successfulReferrals >= 10) {
+    return {
+      title: "Purple Icon",
+      icon: "✦",
+      target: 100,
+      description: "You've become a Purple Icon. Keep growing the community.",
+    };
+  }
+
+  if (successfulReferrals >= 1) {
+    return {
+      title: "Purple Inspirer",
+      icon: "✦",
+      target: 10,
+      description: "Your first successful membership referral.",
+    };
+  }
+
+  return {
+    title: "Start Inspiring",
+    icon: "✦",
+    target: 1,
+    description: "Invite your first person to Purple.",
+  };
+}
+
+/* =========================================================
+   PAGE
+========================================================= */
+
+export default function GuestPassClient() {
   const [loading, setLoading] = useState(true);
-
+  const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [selectedInvite, setSelectedInvite] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [query, setQuery] = useState("");
 
-  const [search, setSearch] = useState("");
+  // The popup renders into document.body, so wait until mounted.
+  const [mounted, setMounted] = useState(false);
 
-  const [status, setStatus] = useState("ALL");
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
-  const [page, setPage] = useState(1);
+  // Lock page scroll and close on Escape while the popup is open.
+  useEffect(() => {
+    if (!selectedInvite) return;
 
-  const [selectedPass, setSelectedPass] =
-    useState(null);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
 
-  const [showQR, setShowQR] = useState(false);
+    function handleKeyDown(e) {
+      if (e.key === "Escape") setSelectedInvite(null);
+    }
 
-  const [showCheckIn, setShowCheckIn] =
-    useState(false);
+    window.addEventListener("keydown", handleKeyDown);
 
-  const [guestName, setGuestName] =
-    useState("");
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedInvite]);
 
-  const [guestMobile, setGuestMobile] =
-    useState("");
+  // ---------------- LOAD ----------------
 
-  const [checkingIn, setCheckingIn] =
-    useState(false);
-
-  const [success, setSuccess] = useState("");
-
-  const qrCanvasRef = useRef(null);
-
-  const limit = 20;
-
-  const [pagination, setPagination] =
-    useState({
-      page: 1,
-      limit: 20,
-      total: 0,
-      totalPages: 0,
-    });
-
-  /*
-   * ==========================================
-   * FETCH PASSES
-   * ==========================================
-   */
-
-  async function fetchPasses(
-    currentPage = page,
-    currentSearch = search,
-    currentStatus = status
-  ) {
+  async function loadInvites() {
     try {
       setLoading(true);
-
       setError("");
 
-      const params = new URLSearchParams();
+      const response = await fetch("/api/auth/user/guest-pass", {
+        method: "GET",
+        cache: "no-store",
+      });
 
-      params.set(
-        "page",
-        currentPage.toString()
-      );
-
-      params.set(
-        "limit",
-        limit.toString()
-      );
-
-      if (currentSearch.trim()) {
-        params.set(
-          "search",
-          currentSearch.trim()
-        );
-      }
-
-      if (currentStatus !== "ALL") {
-        params.set(
-          "status",
-          currentStatus
-        );
-      }
-
-      const response = await fetch(
-        `/api/admin/guest-passes?${params.toString()}`,
-        {
-          cache: "no-store",
-        }
-      );
-
-      const data =
-        await response.json();
+      const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          data.message ||
-            "Failed to fetch guest passes."
-        );
+        throw new Error(result?.message || "Unable to load referrals.");
       }
 
-      setPasses(
-        data.passes || []
-      );
-
-      setPagination(
-        data.pagination || {
-          page: currentPage,
-          limit,
-          total: data.passes?.length || 0,
-          totalPages: 1,
-        }
-      );
-    } catch (error) {
-      console.error(
-        "FETCH GUEST PASSES ERROR:",
-        error
-      );
-
-      setError(
-        error.message ||
-          "Failed to fetch guest passes."
-      );
+      setData(result);
+    } catch (err) {
+      console.error("LOAD REFERRALS ERROR:", err);
+      setError(err?.message || "Unable to load your referrals.");
     } finally {
       setLoading(false);
     }
   }
 
-  /*
-   * ==========================================
-   * INITIAL LOAD
-   * ==========================================
-   */
-
   useEffect(() => {
-    fetchPasses(
-      1,
-      "",
-      "ALL"
-    );
+    loadInvites();
   }, []);
 
-  /*
-   * ==========================================
-   * FILTER EFFECT
-   * ==========================================
-   */
+  // ---------------- SUMMARY ----------------
 
-  useEffect(() => {
-    const timeout = setTimeout(() => {
-      setPage(1);
+  const summary = data?.summary || {
+    totalInvites: 0,
+    registeredGuests: 0,
+    attendedGuests: 0,
+    successfulReferrals: 0,
+    pendingInvites: 0,
+  };
 
-      fetchPasses(
-        1,
-        search,
-        status
-      );
-    }, 400);
+  const invites = data?.invites || [];
+  const successful = summary.successfulReferrals || 0;
 
-    return () =>
-      clearTimeout(timeout);
-  }, [search, status]);
+  const milestone = useMemo(() => getMilestone(successful), [successful]);
 
-  /*
-   * ==========================================
-   * OPEN QR
-   * ==========================================
-   */
-
-  function openQR(pass) {
-    setSelectedPass(pass);
-
-    setShowQR(true);
-
-    setSuccess("");
-
-    setError("");
-  }
-
-  /*
-   * ==========================================
-   * CLOSE QR
-   * ==========================================
-   */
-
-  function closeQR() {
-    setShowQR(false);
-
-    setSelectedPass(null);
-  }
-
-  /*
-   * ==========================================
-   * DOWNLOAD QR
-   * ==========================================
-   */
-
-  function downloadQR() {
-    if (!selectedPass) {
-      return;
+  const progress = useMemo(() => {
+    if (successful >= 100) {
+      return { percentage: 100, target: 100, remaining: 0 };
     }
 
-    const canvas =
-      document.getElementById(
-        `guest-pass-qr-${selectedPass._id}`
-      );
-
-    if (!canvas) {
-      setError(
-        "QR image is not ready yet."
-      );
-
-      return;
+    if (successful >= 10) {
+      return {
+        percentage: Math.min(100, ((successful - 10) / 90) * 100),
+        target: 100,
+        remaining: 100 - successful,
+      };
     }
 
-    const image =
-      canvas.toDataURL(
-        "image/png"
-      );
-
-    const link =
-      document.createElement("a");
-
-    link.href = image;
-
-    link.download =
-      `purple-guest-pass-${selectedPass.code}.png`;
-
-    document.body.appendChild(link);
-
-    link.click();
-
-    document.body.removeChild(link);
-  }
-
-  /*
-   * ==========================================
-   * PRINT QR
-   * ==========================================
-   */
-
-  function printQR() {
-    if (!selectedPass) {
-      return;
+    if (successful >= 1) {
+      return {
+        percentage: Math.min(100, ((successful - 1) / 9) * 100),
+        target: 10,
+        remaining: 10 - successful,
+      };
     }
 
-    const canvas =
-      document.getElementById(
-        `guest-pass-qr-${selectedPass._id}`
-      );
+    return { percentage: 0, target: 1, remaining: 1 };
+  }, [successful]);
 
-    if (!canvas) {
-      setError(
-        "QR image is not ready yet."
-      );
+  const filteredInvites = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return invites;
 
-      return;
-    }
+    return invites.filter(
+      (invite) =>
+        invite.guestName?.toLowerCase().includes(q) ||
+        invite.guestMobile?.includes(q) ||
+        invite.event?.name?.toLowerCase().includes(q)
+    );
+  }, [invites, query]);
 
-    const image =
-      canvas.toDataURL(
-        "image/png"
-      );
+  // ---------------- COPY ----------------
 
-    const memberName =
-      selectedPass.memberName ||
-      "Purple Member";
-
-    const printWindow =
-      window.open(
-        "",
-        "_blank",
-        "width=600,height=700"
-      );
-
-    if (!printWindow) {
-      setError(
-        "Please allow pop-ups to print the QR."
-      );
-
-      return;
-    }
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-
-      <html>
-
-        <head>
-
-          <title>
-            Purple Guest Pass
-          </title>
-
-          <style>
-
-            * {
-              box-sizing: border-box;
-            }
-
-            body {
-              margin: 0;
-              padding: 40px;
-              font-family: Arial, sans-serif;
-              background: #ffffff;
-              color: #111111;
-              text-align: center;
-            }
-
-            .card {
-              width: 420px;
-              max-width: 100%;
-              margin: 0 auto;
-              padding: 36px;
-              border: 1px solid #ddd;
-              border-radius: 20px;
-            }
-
-            .brand {
-              font-size: 28px;
-              font-weight: 800;
-              margin-bottom: 6px;
-            }
-
-            .subtitle {
-              color: #666;
-              font-size: 14px;
-              margin-bottom: 30px;
-            }
-
-            .qr {
-              width: 280px;
-              height: 280px;
-              margin: 0 auto 25px;
-            }
-
-            .member {
-              font-size: 18px;
-              font-weight: 700;
-              margin-bottom: 8px;
-            }
-
-            .code {
-              display: inline-block;
-              padding: 8px 14px;
-              background: #f2f2f2;
-              border-radius: 8px;
-              font-family: monospace;
-              font-size: 14px;
-              letter-spacing: 1px;
-            }
-
-            .instruction {
-              margin-top: 22px;
-              color: #777;
-              font-size: 12px;
-              line-height: 1.5;
-            }
-
-            @media print {
-              body {
-                padding: 20px;
-              }
-
-              .card {
-                border: none;
-              }
-            }
-
-          </style>
-
-        </head>
-
-        <body>
-
-          <div class="card">
-
-            <div class="brand">
-              PURPLE
-            </div>
-
-            <div class="subtitle">
-              Guest Pass
-            </div>
-
-            <img
-              class="qr"
-              src="${image}"
-              alt="Purple Guest Pass QR"
-            />
-
-            <div class="member">
-              ${escapeHtml(memberName)}
-            </div>
-
-            <div class="code">
-              ${escapeHtml(selectedPass.code)}
-            </div>
-
-            <div class="instruction">
-              Present this QR code at the Purple
-              check-in counter.
-            </div>
-
-          </div>
-
-          <script>
-            window.onload = function () {
-              window.print();
-
-              setTimeout(function () {
-                window.close();
-              }, 500);
-            };
-          </script>
-
-        </body>
-
-      </html>
-    `);
-
-    printWindow.document.close();
-  }
-
-  /*
-   * ==========================================
-   * OPEN CHECK-IN
-   * ==========================================
-   */
-
-  function openCheckIn(pass) {
-    if (pass.status !== "AVAILABLE") {
-      setError(
-        "This guest pass has already been used."
-      );
-
-      return;
-    }
-
-    setSelectedPass(pass);
-
-    setGuestName("");
-
-    setGuestMobile("");
-
-    setShowCheckIn(true);
-
-    setError("");
-
-    setSuccess("");
-  }
-
-  /*
-   * ==========================================
-   * CHECK-IN
-   * ==========================================
-   */
-
-  async function handleCheckIn(event) {
-    event.preventDefault();
-
-    if (!selectedPass) {
-      return;
-    }
-
-    const name =
-      guestName.trim();
-
-    const mobile =
-      guestMobile.trim();
-
-    if (!name) {
-      setError(
-        "Guest name is required."
-      );
-
-      return;
-    }
-
-    if (!/^[0-9]{10}$/.test(mobile)) {
-      setError(
-        "Enter a valid 10 digit mobile number."
-      );
-
-      return;
-    }
+  async function copyInvite(invite) {
+    if (!invite?.inviteUrl) return;
 
     try {
-      setCheckingIn(true);
-
-      setError("");
-
-      const response =
-        await fetch(
-          "/api/admin/guest-passes/redeem",
-          {
-            method: "POST",
-
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-
-            body: JSON.stringify({
-              code: selectedPass.code,
-
-              guest: {
-                name,
-
-                mobile,
-              },
-            }),
-          }
-        );
-
-      const data =
-        await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          data.message ||
-            "Failed to check in guest."
-        );
-      }
-
-      setShowCheckIn(false);
-
-      setSelectedPass(null);
-
-      setGuestName("");
-
-      setGuestMobile("");
-
-      setSuccess(
-        "Guest checked in successfully."
-      );
-
-      await fetchPasses(
-        page,
-        search,
-        status
-      );
-
-      setTimeout(() => {
-        setSuccess("");
-      }, 4000);
-    } catch (error) {
-      console.error(
-        "CHECK-IN ERROR:",
-        error
-      );
-
-      setError(
-        error.message ||
-          "Failed to check in guest."
-      );
-    } finally {
-      setCheckingIn(false);
+      await navigator.clipboard.writeText(invite.inviteUrl);
+      setCopied(invite.id);
+      setTimeout(() => setCopied(false), 1800);
+    } catch (err) {
+      console.error(err);
     }
   }
 
-  /*
-   * ==========================================
-   * PAGINATION
-   * ==========================================
-   */
+  // ---------------- WHATSAPP ----------------
 
-  function goToPage(nextPage) {
-    if (
-      nextPage < 1 ||
-      nextPage >
-        pagination.totalPages
-    ) {
-      return;
+  function shareWhatsApp(invite) {
+    if (!invite?.inviteUrl) return;
+
+    const message =
+      `Hey ${invite.guestName}, I’ve invited you to a Purple experience.\n\n` +
+      `Register here:\n${invite.inviteUrl}`;
+
+    // wa.me needs the country code: add 91 to a 10-digit Indian number
+    const digits = String(invite.guestMobile || "").replace(/\D/g, "");
+    const number = digits.length === 10 ? `91${digits}` : digits;
+
+    const url =
+      `https://wa.me/${number}` + `?text=${encodeURIComponent(message)}`;
+
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  // ---------------- NATIVE SHARE ----------------
+
+  async function shareInvite(invite) {
+    if (!invite?.inviteUrl) return;
+
+    const shareData = {
+      title: "Purple Invitation",
+      text: `You're invited to a Purple experience by ${invite.guestName}.`,
+      url: invite.inviteUrl,
+    };
+
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+      }
     }
 
-    setPage(nextPage);
+    await copyInvite(invite);
+  }
 
-    fetchPasses(
-      nextPage,
-      search,
-      status
+  // ---------------- DOWNLOAD QR ----------------
+
+  function downloadQR(invite) {
+    if (!invite?.inviteUrl) return;
+
+    const svg = document.getElementById(`invite-qr-${invite.id}`);
+    if (!svg) return;
+
+    const source = new XMLSerializer().serializeToString(svg);
+    const svgBlob = new Blob([source], {
+      type: "image/svg+xml;charset=utf-8",
+    });
+    const url = URL.createObjectURL(svgBlob);
+    const image = new Image();
+
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1200;
+      canvas.height = 1200;
+
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 100, 100, 1000, 1000);
+
+      URL.revokeObjectURL(url);
+
+      const link = document.createElement("a");
+      link.href = canvas.toDataURL("image/png");
+      link.download = `purple-invite-${invite.guestName
+        .replace(/\s+/g, "-")
+        .toLowerCase()}.png`;
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    };
+
+    image.src = url;
+  }
+
+  // ---------------- LOADING ----------------
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center font-sans">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-6 w-6 animate-spin text-[#6a3f9e]" />
+          <p className="text-sm text-[#6f6577]">
+            Loading your Purple community...
+          </p>
+        </div>
+      </div>
     );
   }
 
-  /*
-   * ==========================================
-   * STATS
-   * ==========================================
-   */
-
-  const availableCount =
-    passes.filter(
-      (pass) =>
-        pass.status ===
-        "AVAILABLE"
-    ).length;
-
-  const usedCount =
-    passes.filter(
-      (pass) =>
-        pass.status === "USED"
-    ).length;
-
-  /*
-   * ==========================================
-   * UI
-   * ==========================================
-   */
+  // ---------------- MAIN ----------------
 
   return (
-    <div className="space-y-6 font-sans">
+    <div className="space-y-6 font-sans text-[#24112f]">
+      {/* ================= HEADER ================= */}
 
-      {/* ====================================== */}
-      {/* HEADER */}
-      {/* ====================================== */}
-
-      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-
-          <p className="text-sm text-white/40">
-            Admin Management
-          </p>
-
-          <h1 className="mt-1 text-3xl font-bold text-white">
-            Guest Passes
+          <h1 className="text-3xl font-bold tracking-tight text-[#1a0f24] sm:text-4xl">
+            Your Purple Circle
           </h1>
 
-          <p className="mt-2 text-sm text-white/40">
-            Manage guest passes and generate
-            QR codes for check-in.
+          <p className="mt-2 max-w-xl text-sm leading-6 text-[#6f6577] sm:text-base">
+            Invite people, help them experience Purple, and grow your journey
+            from Inspirer to Icon to Ambassador.
           </p>
-
         </div>
 
-        <a
-          href="/dashboard/scan"
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b9d63b] px-5 py-3 text-sm font-semibold text-black transition hover:bg-[#c8e64a]"
+        <button
+          type="button"
+          onClick={() => {
+            window.location.href = "/dashboard/events";
+          }}
+          className={LIME_BTN}
         >
-          <ScanLine size={17} />
+          <UserPlus size={16} />
+          Invite someone
+        </button>
+      </header>
 
-          Scan QR
-        </a>
-
-      </div>
-
-      {/* ====================================== */}
-      {/* SUCCESS */}
-      {/* ====================================== */}
-
-      {success && (
-        <div className="flex items-center gap-3 rounded-xl border border-[#b9d63b]/20 bg-[#b9d63b]/10 px-4 py-3 text-sm text-[#b9d63b]">
-
-          <CheckCircle2 size={18} />
-
-          {success}
-
-        </div>
-      )}
-
-      {/* ====================================== */}
-      {/* ERROR */}
-      {/* ====================================== */}
+      {/* ================= ERROR ================= */}
 
       {error && (
-        <div className="flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
-
-          <AlertCircle size={18} />
-
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          <X size={16} />
           {error}
-
         </div>
       )}
 
-      {/* ====================================== */}
-      {/* STATS */}
-      {/* ====================================== */}
+      {/* ================= OVERVIEW ================= */}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <section className={`${CARD} p-6 sm:p-8`}>
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          {/* Level */}
+          <div className="flex items-center gap-4">
+            <div className={`h-14 w-14 text-2xl ${LIME_TILE}`}>
+              {milestone.icon}
+            </div>
 
-        <StatCard
-          icon={Ticket}
-          title="Total Passes"
-          value={
-            pagination.total
-          }
-        />
-
-        <StatCard
-          icon={Clock}
-          title="Available"
-          value={availableCount}
-        />
-
-        <StatCard
-          icon={CheckCircle2}
-          title="Used"
-          value={usedCount}
-        />
-
-      </div>
-
-      {/* ====================================== */}
-      {/* FILTERS */}
-      {/* ====================================== */}
-
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-
-        <div className="flex flex-col gap-3 md:flex-row">
-
-          <div className="relative flex-1">
-
-            <Search
-              size={18}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30"
-            />
-
-            <input
-              value={search}
-              onChange={(event) =>
-                setSearch(
-                  event.target.value
-                )
-              }
-              placeholder="Search member, email, mobile or pass code..."
-              className="h-12 w-full rounded-xl border border-white/10 bg-[#0d0913] pl-11 pr-4 text-sm text-white outline-none placeholder:text-white/25 focus:border-[#b9d63b]/50"
-            />
-
-          </div>
-
-          <select
-            value={status}
-            onChange={(event) =>
-              setStatus(
-                event.target.value
-              )
-            }
-            className="h-12 rounded-xl border border-white/10 bg-[#0d0913] px-4 text-sm text-white outline-none focus:border-[#b9d63b]/50"
-          >
-            <option value="ALL">
-              All Passes
-            </option>
-
-            <option value="AVAILABLE">
-              Available
-            </option>
-
-            <option value="USED">
-              Used
-            </option>
-          </select>
-
-        </div>
-
-      </section>
-
-      {/* ====================================== */}
-      {/* TABLE */}
-      {/* ====================================== */}
-
-      <section className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
-
-        <div className="overflow-x-auto">
-
-          <table className="w-full min-w-[1050px]">
-
-            <thead>
-
-              <tr className="border-b border-white/10">
-
-                <th className="px-5 py-4 text-left text-xs font-medium uppercase tracking-wider text-white/35">
-                  Member
-                </th>
-
-                <th className="px-5 py-4 text-left text-xs font-medium uppercase tracking-wider text-white/35">
-                  Pass Code
-                </th>
-
-                <th className="px-5 py-4 text-left text-xs font-medium uppercase tracking-wider text-white/35">
-                  Type
-                </th>
-
-                <th className="px-5 py-4 text-left text-xs font-medium uppercase tracking-wider text-white/35">
-                  Status
-                </th>
-
-                <th className="px-5 py-4 text-left text-xs font-medium uppercase tracking-wider text-white/35">
-                  Created
-                </th>
-
-                <th className="px-5 py-4 text-right text-xs font-medium uppercase tracking-wider text-white/35">
-                  Action
-                </th>
-
-              </tr>
-
-            </thead>
-
-            <tbody>
-
-              {loading ? (
-                <LoadingRows />
-              ) : passes.length === 0 ? (
-                <tr>
-
-                  <td
-                    colSpan={6}
-                    className="px-6 py-16 text-center"
-                  >
-
-                    <Ticket
-                      size={38}
-                      className="mx-auto text-white/10"
-                    />
-
-                    <p className="mt-4 text-sm font-medium text-white/50">
-                      No guest passes found
-                    </p>
-
-                  </td>
-
-                </tr>
-              ) : (
-                passes.map((pass) => (
-                  <PassRow
-                    key={pass._id}
-                    pass={pass}
-                    onViewQR={() =>
-                      openQR(pass)
-                    }
-                    onCheckIn={() =>
-                      openCheckIn(pass)
-                    }
-                  />
-                ))
-              )}
-
-            </tbody>
-
-          </table>
-
-        </div>
-
-        {/* ==================================== */}
-        {/* PAGINATION */}
-        {/* ==================================== */}
-
-        {!loading &&
-          pagination.totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-white/10 px-5 py-4">
-
-              <p className="text-sm text-white/40">
-                Page{" "}
-                <span className="text-white">
-                  {pagination.page}
-                </span>{" "}
-                of{" "}
-                <span className="text-white">
-                  {pagination.totalPages}
-                </span>
+            <div>
+              <p className="text-xs font-medium text-[#6a3f9e]">
+                Current journey
               </p>
 
-              <div className="flex gap-2">
+              <h2 className="text-2xl font-bold tracking-tight text-[#24112f]">
+                {milestone.title}
+              </h2>
 
-                <button
-                  type="button"
-                  disabled={
-                    pagination.page <=
-                    1
-                  }
-                  onClick={() =>
-                    goToPage(
-                      pagination.page -
-                        1
-                    )
-                  }
-                  className="rounded-lg border border-white/10 p-2 text-white/50 transition hover:bg-white/5 hover:text-white disabled:opacity-30"
-                >
-                  <ChevronLeft
-                    size={17}
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  disabled={
-                    pagination.page >=
-                    pagination.totalPages
-                  }
-                  onClick={() =>
-                    goToPage(
-                      pagination.page +
-                        1
-                    )
-                  }
-                  className="rounded-lg border border-white/10 p-2 text-white/50 transition hover:bg-white/5 hover:text-white disabled:opacity-30"
-                >
-                  <ChevronRight
-                    size={17}
-                  />
-                </button>
-
-              </div>
-
+              <p className="mt-0.5 text-xs text-[#6f6577]">
+                {milestone.description}
+              </p>
             </div>
-          )}
+          </div>
 
+          {/* Counts */}
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <SummaryItem value={summary.totalInvites} label="Invited" />
+            <SummaryItem value={summary.attendedGuests} label="Experienced" />
+            <SummaryItem
+              value={summary.successfulReferrals}
+              label="Members"
+              highlight
+            />
+          </div>
+        </div>
+
+        {/* Progress */}
+        <div className="mt-8 border-t border-[#ECE6F3] pt-6">
+          <div className="mb-3 flex items-end justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-[#24112f]">
+                Referral journey
+              </p>
+
+              <p className="text-xs text-[#6f6577]">
+                {successful >= 100
+                  ? "Purple Ambassador achieved"
+                  : `${progress.remaining} more successful ${
+                      progress.remaining === 1 ? "referral" : "referrals"
+                    } to reach ${progress.target}.`}
+              </p>
+            </div>
+
+            <span className="text-sm font-bold text-[#4B176B]">
+              {successful}/100
+            </span>
+          </div>
+
+          <div
+            className="h-2.5 overflow-hidden rounded-full bg-[#F1EAF8]"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress.percentage)}
+          >
+            <div
+              className="h-full min-w-[8px] rounded-full bg-[#B9D63B] transition-all duration-700"
+              style={{ width: `${progress.percentage}%` }}
+            />
+          </div>
+
+          <div className="mt-3 grid grid-cols-3 text-[11px] text-[#9a929d]">
+            <span className={successful >= 1 ? "font-semibold text-[#4B176B]" : ""}>
+              1 · Inspirer
+            </span>
+            <span
+              className={`text-center ${
+                successful >= 10 ? "font-semibold text-[#4B176B]" : ""
+              }`}
+            >
+              10 · Icon
+            </span>
+            <span
+              className={`text-right ${
+                successful >= 100 ? "font-semibold text-[#4B176B]" : ""
+              }`}
+            >
+              100 · Ambassador
+            </span>
+          </div>
+        </div>
       </section>
 
-      {/* ====================================== */}
-      {/* QR MODAL */}
-      {/* ====================================== */}
+      {/* ================= INVITES TABLE ================= */}
 
-      {showQR &&
-        selectedPass && (
-          <QRModal
-            pass={selectedPass}
-            onClose={closeQR}
+      <section className={`${CARD} overflow-hidden`}>
+        {/* Toolbar */}
+        <div className="flex flex-col gap-3 border-b border-[#ECE6F3] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex items-center gap-3">
+            <h2 className="text-sm font-bold text-[#24112f]">My invitations</h2>
+
+            <span className="rounded-full bg-[#F1EAF8] px-2.5 py-0.5 text-[11px] font-semibold text-[#6a3f9e]">
+              {invites.length}
+            </span>
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8b7898]"
+            />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by name, mobile or experience"
+              aria-label="Search invitations"
+              className="w-full rounded-full border border-[#E3DAEE] bg-[#FAF8FD] py-2 pl-9 pr-4 text-xs text-[#24112f] outline-none transition placeholder:text-[#aaa0b0] focus:border-[#6a3f9e]/50 focus:bg-white focus:ring-4 focus:ring-[#6a3f9e]/10"
+            />
+          </div>
+        </div>
+
+        {invites.length === 0 ? (
+          <div className="px-6 py-16 text-center">
+            <div className={`mx-auto h-16 w-16 rounded-2xl ${ICON_TILE}`}>
+              <Users size={26} />
+            </div>
+
+            <h3 className="mt-5 text-xl font-bold text-[#24112f]">
+              No invitations yet
+            </h3>
+
+            <p className="mx-auto mt-2 max-w-sm text-sm text-[#6f6577]">
+              Invite someone to your next Purple experience and start your
+              Inspirer journey.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] border-collapse text-left">
+              <thead>
+                <tr className="border-b border-[#ECE6F3] bg-[#FAF8FD] text-[11px] font-medium text-[#8a8190]">
+                  <Th icon={UserRound}>Name</Th>
+                  <Th icon={Tag}>Status</Th>
+                  <Th icon={Phone}>Mobile</Th>
+                  <Th icon={CalendarDays}>Experience</Th>
+                  <Th icon={Clock3}>Invited</Th>
+                  <th className="px-4 py-2.5" />
+                </tr>
+              </thead>
+
+              <tbody>
+                {filteredInvites.map((invite) => (
+                  <InviteRow
+                    key={invite.id}
+                    invite={invite}
+                    copied={copied === invite.id}
+                    onCopy={copyInvite}
+                    onWhatsApp={shareWhatsApp}
+                    onDownload={downloadQR}
+                    onOpen={() => setSelectedInvite(invite)}
+                  />
+                ))}
+
+                {filteredInvites.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-6 py-10 text-center text-xs text-[#8a8190]"
+                    >
+                      No invitations match “{query}”.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Footer count */}
+        {invites.length > 0 && (
+          <div className="border-t border-[#ECE6F3] px-5 py-3 text-[11px] text-[#9a929d] sm:px-6">
+            {filteredInvites.length}{" "}
+            {filteredInvites.length === 1 ? "invitation" : "invitations"}
+          </div>
+        )}
+      </section>
+
+      {/* Hidden QR codes used for PNG download */}
+      <div className="pointer-events-none fixed -left-[9999px] top-0">
+        {invites
+          .filter((invite) => invite.inviteUrl)
+          .map((invite) => (
+            <QRCodeSVG
+              key={invite.id}
+              id={`invite-qr-${invite.id}`}
+              value={invite.inviteUrl}
+              size={1000}
+            />
+          ))}
+      </div>
+
+      {/* ================= DETAIL POPUP (portal) ================= */}
+
+      {mounted &&
+        selectedInvite &&
+        createPortal(
+          <InviteModal
+            invite={selectedInvite}
+            copied={copied === selectedInvite.id}
+            onCopy={copyInvite}
+            onWhatsApp={shareWhatsApp}
+            onShare={shareInvite}
             onDownload={downloadQR}
-            onPrint={printQR}
-          />
+            onClose={() => setSelectedInvite(null)}
+          />,
+          document.body
         )}
-
-      {/* ====================================== */}
-      {/* CHECK-IN MODAL */}
-      {/* ====================================== */}
-
-      {showCheckIn &&
-        selectedPass && (
-          <CheckInModal
-            pass={selectedPass}
-            guestName={guestName}
-            guestMobile={guestMobile}
-            setGuestName={setGuestName}
-            setGuestMobile={setGuestMobile}
-            checkingIn={checkingIn}
-            onSubmit={handleCheckIn}
-            onClose={() => {
-              if (!checkingIn) {
-                setShowCheckIn(false);
-                setSelectedPass(null);
-              }
-            }}
-          />
-        )}
-
     </div>
   );
 }
 
-/*
- * =============================================
- * PASS ROW
- * =============================================
- */
+/* =========================================================
+   SMALL COMPONENTS
+========================================================= */
 
-function PassRow({
-  pass,
-  onViewQR,
-  onCheckIn,
-}) {
-  const isAvailable =
-    pass.status === "AVAILABLE";
+function SummaryItem({ value, label, highlight = false }) {
+  return (
+    <div
+      className={`min-w-[90px] rounded-2xl px-4 py-3 ${
+        highlight
+          ? "border border-[#B9D63B]/50 bg-[#F4F9DC]"
+          : "border border-[#ECE6F3] bg-[#FAF8FD]"
+      }`}
+    >
+      <p
+        className={`text-2xl font-bold ${
+          highlight ? "text-[#44590d]" : "text-[#24112f]"
+        }`}
+      >
+        {value}
+      </p>
+
+      <p className="mt-0.5 text-[11px] font-semibold text-[#6f6577]">{label}</p>
+    </div>
+  );
+}
+
+function Th({ icon: Icon, children }) {
+  return (
+    <th className="px-4 py-2.5 font-medium first:pl-5 sm:first:pl-6">
+      <span className="flex items-center gap-1.5">
+        <Icon size={13} className="text-[#8b7898]" />
+        {children}
+      </span>
+    </th>
+  );
+}
+
+function StatusTag({ status }) {
+  const config = STATUS_CONFIG[status] || STATUS_CONFIG.INVITED;
 
   return (
-    <tr className="border-b border-white/5 last:border-0">
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${config.className}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${config.dot}`} />
+      {config.label}
+    </span>
+  );
+}
 
-      {/* MEMBER */}
+/* =========================================================
+   TABLE ROW
+========================================================= */
 
-      <td className="px-5 py-4">
-
-        <div className="flex items-center gap-3">
-
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#b9d63b]/10 text-sm font-bold text-[#b9d63b]">
-
-            {pass.memberName
-              ?.charAt(0)
-              ?.toUpperCase() || "M"}
-
-          </div>
-
-          <div>
-
-            <p className="text-sm font-medium text-white">
-              {pass.memberName ||
-                "Unknown Member"}
-            </p>
-
-            <p className="text-xs text-white/30">
-              {pass.memberMobile ||
-                pass.memberEmail ||
-                "—"}
-            </p>
-
-          </div>
-
-        </div>
-
-      </td>
-
-      {/* CODE */}
-
-      <td className="px-5 py-4">
-
-        <code className="rounded-lg bg-black/30 px-3 py-1.5 text-xs tracking-wide text-[#b9d63b]">
-          {pass.code}
-        </code>
-
-      </td>
-
-      {/* TYPE */}
-
-      <td className="px-5 py-4">
-
-        <span className="rounded-full bg-purple-500/10 px-2.5 py-1 text-xs font-medium text-purple-300">
-          {pass.type}
-        </span>
-
-      </td>
-
-      {/* STATUS */}
-
-      <td className="px-5 py-4">
-
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
-            isAvailable
-              ? "bg-[#b9d63b]/10 text-[#b9d63b]"
-              : "bg-white/5 text-white/40"
-          }`}
-        >
-
-          {isAvailable ? (
-            <Clock size={12} />
-          ) : (
-            <CheckCircle2
-              size={12}
-            />
-          )}
-
-          {pass.status}
-
-        </span>
-
-      </td>
-
-      {/* CREATED */}
-
-      <td className="px-5 py-4 text-sm text-white/50">
-        {formatDate(pass.createdAt)}
-      </td>
-
-      {/* ACTION */}
-
-      <td className="px-5 py-4">
-
-        <div className="flex justify-end gap-2">
-
-          <button
-            type="button"
-            onClick={onViewQR}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-white/60 transition hover:bg-white/10 hover:text-white"
+function InviteRow({ invite, copied, onCopy, onWhatsApp, onDownload, onOpen }) {
+  return (
+    <tr
+      onClick={onOpen}
+      className="group cursor-pointer border-b border-[#F1ECF6] text-xs transition last:border-b-0 hover:bg-[#FAF8FD]"
+    >
+      {/* Name */}
+      <td className="py-3 pl-5 pr-4 sm:pl-6">
+        <div className="flex items-center gap-2.5">
+          <div
+            className={`h-8 w-8 rounded-lg ${
+              invite.isMember ? LIME_TILE : ICON_TILE
+            }`}
           >
-            <QrCode size={14} />
+            {invite.isMember ? <Check size={15} /> : <UserPlus size={14} />}
+          </div>
 
-            QR
-          </button>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-[#24112f]">
+              {invite.guestName}
+            </p>
 
-          {isAvailable && (
-            <button
-              type="button"
-              onClick={onCheckIn}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#b9d63b] px-3 py-2 text-xs font-semibold text-black transition hover:bg-[#c8e64a]"
-            >
-              <CheckCircle2
-                size={14}
-              />
-
-              Check In
-            </button>
-          )}
-
+            {invite.isMember && (
+              <p className="text-[10px] font-semibold text-[#5a7000]">
+                Purple Inspirer
+              </p>
+            )}
+          </div>
         </div>
-
       </td>
 
+      {/* Status */}
+      <td className="px-4 py-3">
+        <StatusTag status={invite.status} />
+      </td>
+
+      {/* Mobile */}
+      <td className="px-4 py-3 text-[#4a4150] tabular-nums">
+        {invite.guestMobile || "—"}
+      </td>
+
+      {/* Experience */}
+      <td className="px-4 py-3 text-[#4a4150]">
+        {invite.event?.name || "Purple Experience"}
+      </td>
+
+      {/* Invited */}
+      <td className="whitespace-nowrap px-4 py-3 text-[#8a8190]">
+        {formatDate(invite.createdAt)}
+      </td>
+
+      {/* Actions */}
+      <td
+        className="px-4 py-3 pr-5 sm:pr-6"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-end gap-1.5">
+          {invite.inviteUrl && (
+            <>
+              <button
+                type="button"
+                onClick={() => onCopy(invite)}
+                className={`${OUTLINE_BTN} h-8 px-3 text-[11px] text-[#4B176B]`}
+              >
+                {copied ? (
+                  <Check size={13} className="text-[#5a7000]" />
+                ) : (
+                  <Copy size={13} />
+                )}
+                {copied ? "Copied" : "Copy"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onWhatsApp(invite)}
+                className={`${OUTLINE_BTN} h-8 px-3 text-[11px] text-[#1b8a4a]`}
+              >
+                WhatsApp
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onDownload(invite)}
+                title="Download QR"
+                aria-label="Download QR"
+                className={`${OUTLINE_BTN} h-8 w-8 text-[#4B176B]`}
+              >
+                <QrCode size={14} />
+              </button>
+            </>
+          )}
+
+          <ChevronRight
+            size={16}
+            className="ml-1 text-[#b8afbd] transition group-hover:translate-x-0.5 group-hover:text-[#4B176B]"
+          />
+        </div>
+      </td>
     </tr>
   );
 }
 
-/*
- * =============================================
- * QR MODAL
- * =============================================
- */
+/* =========================================================
+   MODAL
+========================================================= */
 
-function QRModal({
-  pass,
-  onClose,
+function InviteModal({
+  invite,
+  copied,
+  onCopy,
+  onWhatsApp,
+  onShare,
   onDownload,
-  onPrint,
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      onMouseDown={(event) => {
-        if (
-          event.target ===
-          event.currentTarget
-        ) {
-          onClose();
-        }
-      }}
-    >
-
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-white/10 bg-[#17111f] shadow-2xl">
-
-        {/* HEADER */}
-
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-5">
-
-          <div>
-
-            <h2 className="font-semibold text-white">
-              Guest Pass QR
-            </h2>
-
-            <p className="mt-1 text-sm text-white/40">
-              Scan this QR at check-in.
-            </p>
-
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-2 text-white/40 transition hover:bg-white/5 hover:text-white"
-          >
-            <X size={20} />
-          </button>
-
-        </div>
-
-        {/* QR */}
-
-        <div className="p-6">
-
-          <div className="rounded-2xl bg-white p-6">
-
-            <QRCodeCanvas
-              id={`guest-pass-qr-${pass._id}`}
-              value={pass.code}
-              size={280}
-              level="H"
-              includeMargin
-              bgColor="#ffffff"
-              fgColor="#000000"
-              className="mx-auto h-auto max-w-full"
-            />
-
-          </div>
-
-          <div className="mt-5 text-center">
-
-            <p className="font-semibold text-white">
-              {pass.memberName ||
-                "Purple Member"}
-            </p>
-
-            <p className="mt-1 text-xs text-white/40">
-              Guest Pass
-            </p>
-
-            <code className="mt-3 inline-block rounded-lg bg-white/5 px-3 py-2 text-xs tracking-wider text-[#b9d63b]">
-              {pass.code}
-            </code>
-
-          </div>
-
-          {/* ACTIONS */}
-
-          <div className="mt-6 grid grid-cols-2 gap-3">
-
-            <button
-              type="button"
-              onClick={onDownload}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white/70 transition hover:bg-white/10 hover:text-white"
-            >
-              <Download size={17} />
-
-              Download
-            </button>
-
-            <button
-              type="button"
-              onClick={onPrint}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b9d63b] px-4 py-3 text-sm font-semibold text-black transition hover:bg-[#c8e64a]"
-            >
-              <Printer size={17} />
-
-              Print
-            </button>
-
-          </div>
-
-        </div>
-
-      </div>
-
-    </div>
-  );
-}
-
-/*
- * =============================================
- * CHECK-IN MODAL
- * =============================================
- */
-
-function CheckInModal({
-  pass,
-  guestName,
-  guestMobile,
-  setGuestName,
-  setGuestMobile,
-  checkingIn,
-  onSubmit,
   onClose,
 }) {
+  const hasLink = Boolean(invite.inviteUrl);
+
+  const details = [
+    formatDate(invite.event?.date),
+    invite.event?.startTime,
+    invite.event?.location,
+  ].filter(Boolean);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-      onMouseDown={(event) => {
-        if (
-          event.target ===
-          event.currentTarget &&
-          !checkingIn
-        ) {
-          onClose();
-        }
-      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Purple invitation"
+      className="fixed inset-0 z-[1000] flex items-center justify-center bg-[#24112f]/35 p-4 font-sans"
+      onClick={onClose}
     >
-
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-white/10 bg-[#17111f] shadow-2xl">
-
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-5">
-
-          <div>
-
-            <h2 className="font-semibold text-white">
-              Check In Guest
-            </h2>
-
-            <p className="mt-1 text-sm text-white/40">
-              Pass: {pass.code}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[#ECE6F3] bg-white text-[#24112f] shadow-[0_24px_60px_rgba(36,17,47,0.25)]"
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-[#F1ECF6] px-5 pb-4 pt-5">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-[#6a3f9e]">
+              Purple invitation
             </p>
 
+            <h2 className="mt-1 truncate text-lg font-bold leading-tight tracking-tight text-[#1a0f24]">
+              {invite.guestName}
+            </h2>
+
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <StatusTag status={invite.status} />
+
+              {invite.isMember && (
+                <span className="rounded-full bg-[#EDF5C8] px-2.5 py-0.5 text-[11px] font-semibold text-[#44590d]">
+                  Purple Inspirer
+                </span>
+              )}
+            </div>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            disabled={checkingIn}
-            className="rounded-lg p-2 text-white/40 transition hover:bg-white/5 hover:text-white disabled:opacity-40"
+            aria-label="Close"
+            className={`${OUTLINE_BTN} h-8 w-8 shrink-0 text-[#4B176B]`}
           >
-            <X size={20} />
+            <X size={15} />
           </button>
-
         </div>
 
-        <form
-          onSubmit={onSubmit}
-          className="space-y-5 p-6"
-        >
+        <div className="space-y-3 p-5">
+          {/* Event */}
+          <div className={`${SOFT_BOX} px-3.5 py-3`}>
+            <div className="flex items-center gap-1.5">
+              <CalendarDays size={13} className="text-[#6a3f9e]" />
+              <span className="truncate text-xs font-semibold text-[#24112f]">
+                {invite.event?.name || "Purple Experience"}
+              </span>
+            </div>
 
-          {/* PASS */}
+            {details.length > 0 && (
+              <p className="mt-1 text-[11px] leading-4 text-[#6f6577]">
+                {details.join(" · ")}
+              </p>
+            )}
+          </div>
 
-          <div className="rounded-xl border border-[#b9d63b]/10 bg-[#b9d63b]/5 p-4">
+          {hasLink ? (
+            <div className="flex items-stretch gap-3">
+              {/* QR */}
+              <div className="flex shrink-0 flex-col items-center rounded-2xl border border-[#ECE6F3] bg-[#FAF8FD] p-2.5">
+                <div className="rounded-xl border border-[#ECE6F3] bg-white p-1.5">
+                  <QRCodeSVG
+                    value={invite.inviteUrl}
+                    size={104}
+                    level="H"
+                    fgColor="#24112f"
+                    bgColor="#ffffff"
+                  />
+                </div>
 
-            <div className="flex items-center gap-3">
-
-              <Ticket
-                size={19}
-                className="text-[#b9d63b]"
-              />
-
-              <div>
-
-                <p className="text-xs text-white/35">
-                  Guest Pass
-                </p>
-
-                <p className="mt-1 text-sm font-medium text-[#b9d63b]">
-                  {pass.code}
-                </p>
-
+                <a
+                  href={invite.inviteUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 flex items-center gap-1 text-[10px] font-semibold text-[#4B176B] hover:underline"
+                >
+                  Open page
+                  <ExternalLink size={10} />
+                </a>
               </div>
 
-            </div>
+              {/* Actions */}
+              <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onShare(invite)}
+                  className="flex items-center justify-center gap-1.5 rounded-full bg-[#B9D63B] px-3 py-2 text-xs font-semibold text-[#1E2A00] transition hover:bg-[#c6e04a] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#B9D63B]/40 active:scale-[0.98]"
+                >
+                  <Share2 size={14} />
+                  Share
+                </button>
 
-          </div>
-
-          {/* NAME */}
-
-          <div>
-
-            <label className="mb-2 block text-sm font-medium text-white/70">
-              Guest Name
-            </label>
-
-            <div className="relative">
-
-              <User
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25"
-              />
-
-              <input
-                value={guestName}
-                onChange={(event) =>
-                  setGuestName(
-                    event.target.value
-                  )
-                }
-                placeholder="Enter guest name"
-                autoFocus
-                className="h-12 w-full rounded-xl border border-white/10 bg-black/20 pl-10 pr-4 text-sm text-white outline-none placeholder:text-white/20 focus:border-[#b9d63b]/40"
-              />
-
-            </div>
-
-          </div>
-
-          {/* MOBILE */}
-
-          <div>
-
-            <label className="mb-2 block text-sm font-medium text-white/70">
-              Guest Mobile
-            </label>
-
-            <div className="relative">
-
-              <Phone
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25"
-              />
-
-              <input
-                value={guestMobile}
-                onChange={(event) =>
-                  setGuestMobile(
-                    event.target.value
-                      .replace(
-                        /\D/g,
-                        ""
-                      )
-                      .slice(0, 10)
-                  )
-                }
-                placeholder="10 digit mobile number"
-                inputMode="numeric"
-                maxLength={10}
-                className="h-12 w-full rounded-xl border border-white/10 bg-black/20 pl-10 pr-4 text-sm text-white outline-none placeholder:text-white/20 focus:border-[#b9d63b]/40"
-              />
-
-            </div>
-
-          </div>
-
-          {/* SUBMIT */}
-
-          <button
-            type="submit"
-            disabled={
-              checkingIn ||
-              !guestName.trim() ||
-              guestMobile.length !== 10
-            }
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#b9d63b] px-5 text-sm font-semibold text-black transition hover:bg-[#c8e64a] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-
-            {checkingIn ? (
-              <>
-                <RefreshCw
-                  size={17}
-                  className="animate-spin"
+                <ModalButton
+                  onClick={() => onWhatsApp(invite)}
+                  label="WhatsApp"
+                  green
                 />
 
-                Checking In...
-              </>
-            ) : (
-              <>
-                <CheckCircle2
-                  size={17}
+                <ModalButton
+                  onClick={() => onCopy(invite)}
+                  icon={copied ? Check : Copy}
+                  label={copied ? "Copied" : "Copy link"}
                 />
 
-                Confirm Check-in
-              </>
-            )}
-
-          </button>
-
-        </form>
-
-      </div>
-
-    </div>
-  );
-}
-
-/*
- * =============================================
- * STAT CARD
- * =============================================
- */
-
-function StatCard({
-  icon: Icon,
-  title,
-  value,
-}) {
-  return (
-    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-
-      <div className="flex items-center justify-between">
-
-        <div>
-
-          <p className="text-sm text-white/40">
-            {title}
-          </p>
-
-          <p className="mt-2 text-2xl font-bold text-white">
-            {value}
-          </p>
-
-        </div>
-
-        <div className="rounded-xl bg-[#b9d63b]/10 p-3">
-
-          <Icon
-            size={20}
-            className="text-[#b9d63b]"
-          />
-
-        </div>
-
-      </div>
-
-    </div>
-  );
-}
-
-/*
- * =============================================
- * LOADING ROWS
- * =============================================
- */
-
-function LoadingRows() {
-  return (
-    <>
-      {Array.from({
-        length: 6,
-      }).map((_, index) => (
-        <tr key={index}>
-
-          {Array.from({
-            length: 6,
-          }).map(
-            (_, cellIndex) => (
-              <td
-                key={cellIndex}
-                className="px-5 py-5"
-              >
-                <div className="h-4 w-24 animate-pulse rounded bg-white/5" />
-              </td>
-            )
+                <ModalButton
+                  onClick={() => onDownload(invite)}
+                  icon={QrCode}
+                  label="Download QR"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-4 text-amber-800">
+              This invitation was created before share links were enabled.
+              Create a new invitation to get a link and QR code.
+            </div>
           )}
-
-        </tr>
-      ))}
-    </>
+        </div>
+      </div>
+    </div>
   );
 }
 
-/*
- * =============================================
- * DATE
- * =============================================
- */
-
-function formatDate(date) {
-  if (!date) {
-    return "—";
-  }
-
-  const parsed =
-    new Date(date);
-
-  if (
-    Number.isNaN(
-      parsed.getTime()
-    )
-  ) {
-    return "—";
-  }
-
-  return parsed.toLocaleDateString(
-    "en-IN",
-    {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    }
+function ModalButton({ onClick, disabled, icon: Icon, label, green = false }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={`${OUTLINE_BTN} px-3 py-2 text-xs ${
+        green ? "text-[#1b8a4a]" : "text-[#4B176B]"
+      }`}
+    >
+      {Icon && <Icon size={14} className={green ? "" : "text-[#6a3f9e]"} />}
+      {label}
+    </button>
   );
-}
-
-/*
- * =============================================
- * HTML ESCAPE
- * =============================================
- */
-
-function escapeHtml(value) {
-  return String(value || "")
-    .replace(
-      /&/g,
-      "&amp;"
-    )
-    .replace(
-      /</g,
-      "&lt;"
-    )
-    .replace(
-      />/g,
-      "&gt;"
-    )
-    .replace(
-      /"/g,
-      "&quot;"
-    )
-    .replace(
-      /'/g,
-      "&#039;"
-    );
 }

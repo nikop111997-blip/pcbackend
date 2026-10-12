@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -15,6 +16,8 @@ import {
   Settings,
   LogOut,
   X,
+  Building,
+  ChevronDown,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 
@@ -23,11 +26,27 @@ const menu = [
     title: "Dashboard",
     href: "/dashboard",
     icon: LayoutDashboard,
+    exact: true,
   },
   {
     title: "Users",
     href: "/dashboard/users",
     icon: Users,
+  },
+  {
+    title: "Club Management",
+    icon: Building,
+    submenu: [
+      {
+        title: "Club",
+        href: "/dashboard/club-management",
+        exact: true,
+      },
+      {
+        title: "Club Operations",
+        href: "/dashboard/club-management/operations",
+      },
+    ],
   },
   {
     title: "Memberships",
@@ -66,8 +85,35 @@ const menu = [
   },
 ];
 
+const matchPath = (pathname, href, exact = false) => {
+  if (!pathname) return false;
+  if (exact) return pathname === href;
+  return pathname === href || pathname.startsWith(href + "/");
+};
+
 export default function AdminSidebar({ open, onClose }) {
   const pathname = usePathname();
+  const [expandedMenus, setExpandedMenus] = useState({});
+
+  const isActive = (href, exact = false) => matchPath(pathname, href, exact);
+
+  // Automatically expand a menu if one of its sub-items is the active route
+  useEffect(() => {
+    menu.forEach((item) => {
+      if (item.submenu) {
+        const isChildActive = item.submenu.some((sub) =>
+          matchPath(pathname, sub.href, sub.exact)
+        );
+        if (isChildActive) {
+          setExpandedMenus((prev) => ({ ...prev, [item.title]: true }));
+        }
+      }
+    });
+  }, [pathname]);
+
+  const toggleMenu = (title) => {
+    setExpandedMenus((prev) => ({ ...prev, [title]: !prev[title] }));
+  };
 
   return (
     <>
@@ -92,20 +138,14 @@ export default function AdminSidebar({ open, onClose }) {
       >
         <div className="flex h-full flex-col">
           {/* Logo */}
-          <div className="flex h-20 items-center justify-between px-6 border-b border-white/10">
-            <Link
-              href="/dashboard"
-              className="flex items-center gap-3"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#b9d63b] text-black font-black">
+          <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
+            <Link href="/dashboard" className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#b9d63b] font-black text-black">
                 P
               </div>
 
               <div>
-                <h1 className="text-lg font-bold text-white">
-                  PURPLE
-                </h1>
-
+                <h1 className="text-lg font-bold text-white">PURPLE</h1>
                 <p className="text-[10px] tracking-[0.2em] text-white/40">
                   ADMIN
                 </p>
@@ -130,10 +170,71 @@ export default function AdminSidebar({ open, onClose }) {
               {menu.map((item) => {
                 const Icon = item.icon;
 
-                const active =
-                  item.href === "/admin"
-                    ? pathname === "/admin"
-                    : pathname.startsWith(item.href);
+                // Items with submenus
+                if (item.submenu) {
+                  const isExpanded = expandedMenus[item.title];
+                  const isAnyChildActive = item.submenu.some((sub) =>
+                    isActive(sub.href, sub.exact)
+                  );
+
+                  return (
+                    <div key={item.title} className="flex flex-col gap-1">
+                      <button
+                        onClick={() => toggleMenu(item.title)}
+                        className={`
+                          flex w-full items-center justify-between rounded-xl
+                          px-3 py-3 text-sm font-medium
+                          transition-all
+                          ${
+                            isAnyChildActive
+                              ? "bg-white/5 text-white"
+                              : "text-white/60 hover:bg-white/5 hover:text-white"
+                          }
+                        `}
+                      >
+                        <div className="flex items-center gap-3">
+                          <Icon size={18} />
+                          <span>{item.title}</span>
+                        </div>
+                        <ChevronDown
+                          size={16}
+                          className={`transition-transform duration-200 ${
+                            isExpanded ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {/* Submenu Dropdown */}
+                      {isExpanded && (
+                        <div className="ml-9 flex flex-col gap-1">
+                          {item.submenu.map((sub) => {
+                            const isSubActive = isActive(sub.href, sub.exact);
+                            return (
+                              <Link
+                                key={sub.href}
+                                href={sub.href}
+                                onClick={onClose}
+                                className={`
+                                  block rounded-xl px-3 py-2.5 text-sm font-medium transition-all
+                                  ${
+                                    isSubActive
+                                      ? "bg-[#b9d63b] text-black shadow-lg shadow-[#b9d63b]/10"
+                                      : "text-white/50 hover:bg-white/5 hover:text-white"
+                                  }
+                                `}
+                              >
+                                {sub.title}
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                // Standard menu items
+                const active = isActive(item.href, item.exact);
 
                 return (
                   <Link
@@ -152,7 +253,6 @@ export default function AdminSidebar({ open, onClose }) {
                     `}
                   >
                     <Icon size={18} />
-
                     <span>{item.title}</span>
                   </Link>
                 );
@@ -165,15 +265,15 @@ export default function AdminSidebar({ open, onClose }) {
               </p>
 
               <Link
-                href="/admin/settings"
+                href="/dashboard/settings"
                 onClick={onClose}
                 className={`
                   flex items-center gap-3 rounded-xl
                   px-3 py-3 text-sm font-medium
                   transition-all
                   ${
-                    pathname.startsWith("/admin/settings")
-                      ? "bg-[#b9d63b] text-black"
+                    isActive("/dashboard/settings")
+                      ? "bg-[#b9d63b] text-black shadow-lg shadow-[#b9d63b]/10"
                       : "text-white/60 hover:bg-white/5 hover:text-white"
                   }
                 `}
