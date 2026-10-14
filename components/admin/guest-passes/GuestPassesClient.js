@@ -1,944 +1,162 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
-import { QRCodeSVG } from "qrcode.react";
-import {
-  CalendarDays,
-  Check,
-  ChevronRight,
-  Clock3,
-  Copy,
-  ExternalLink,
-  Loader2,
-  Phone,
-  QrCode,
-  Search,
-  Share2,
-  Tag,
-  UserPlus,
-  UserRound,
-  Users,
-  X,
-} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Search, RefreshCw, Users, UserCheck, Clock3, CheckCircle2, Copy, Plus, X, Ticket, ChevronLeft, ChevronRight, AlertCircle } from "lucide-react";
 
-/* =========================================================
-   THEME TOKENS  (light, solid surfaces, no blur)
-   lime   #B9D63B  primary action / progress
-   purple #6a3f9e  brand
-   ink    #24112f  text
-   line   #ECE6F3  borders
-   tint   #F7F3FB  soft purple wash
-========================================================= */
-
-const CARD =
-  "rounded-3xl border border-[#ECE6F3] bg-white shadow-[0_1px_2px_rgba(36,17,47,0.04),0_8px_24px_-12px_rgba(106,63,158,0.12)]";
-
-const SOFT_BOX = "rounded-2xl border border-[#ECE6F3] bg-[#FAF8FD]";
-
-const ICON_TILE =
-  "flex shrink-0 items-center justify-center rounded-xl bg-[#F1EAF8] text-[#6a3f9e]";
-
-const LIME_TILE =
-  "flex shrink-0 items-center justify-center rounded-xl bg-[#B9D63B] text-[#1E2A00]";
-
-const LIME_BTN =
-  "inline-flex items-center justify-center gap-2 rounded-full bg-[#B9D63B] px-6 py-3 text-sm font-semibold text-[#1E2A00] shadow-[0_1px_2px_rgba(88,112,0,0.25)] transition hover:bg-[#c6e04a] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#B9D63B]/40 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50";
-
-const OUTLINE_BTN =
-  "flex items-center justify-center gap-1.5 rounded-full border border-[#E3DAEE] bg-white font-semibold transition hover:bg-[#F7F3FB] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#6a3f9e]/15 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40";
-
-const STATUS_CONFIG = {
-  INVITED: {
-    label: "Invited",
-    className: "bg-[#F1EAF8] text-[#5a3a80]",
-    dot: "bg-[#9a86ab]",
-  },
-  REGISTERED: {
-    label: "Registered",
-    className: "bg-[#E6D9F3] text-[#4B176B]",
-    dot: "bg-[#6a3f9e]",
-  },
-  ATTENDED: {
-    label: "Attended",
-    className: "bg-[#EDF5C8] text-[#44590d]",
-    dot: "bg-[#769000]",
-  },
-  MEMBER: {
-    label: "Member",
-    className: "bg-[#B9D63B] text-[#1E2A00]",
-    dot: "bg-[#1E2A00]",
-  },
-  CANCELLED: {
-    label: "Cancelled",
-    className: "bg-red-50 text-red-600",
-    dot: "bg-red-400",
-  },
+const STATUSES = ["ALL", "INVITED", "REGISTERED", "ATTENDED", "CONVERTED", "CANCELLED"];
+const dateLabel = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 };
+const statusStyle = (status) => ({
+  INVITED: "bg-amber-500/10 text-amber-300",
+  REGISTERED: "bg-blue-500/10 text-blue-300",
+  ATTENDED: "bg-[#b9d63b]/10 text-[#b9d63b]",
+  CONVERTED: "bg-purple-500/15 text-purple-300",
+  CANCELLED: "bg-red-500/10 text-red-300",
+}[status] || "bg-white/5 text-white/50");
 
-function formatDate(date) {
-  if (!date) return "Date not available";
-
-  const parsed = new Date(date);
-
-  if (Number.isNaN(parsed.getTime())) return "Date not available";
-
-  return parsed.toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+function Stat({ icon: Icon, label, value }) {
+  return <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5"><div className="flex items-center justify-between gap-3"><div><p className="text-sm text-white/40">{label}</p><p className="mt-2 text-2xl font-bold text-white">{value}</p></div><span className="rounded-xl bg-[#b9d63b]/10 p-3"><Icon size={20} className="text-[#b9d63b]" /></span></div></div>;
 }
 
-function getMilestone(successfulReferrals) {
-  if (successfulReferrals >= 100) {
-    return {
-      title: "Purple Ambassador",
-      icon: "👑",
-      target: 100,
-      description: "You've reached the Purple Ambassador level.",
-    };
-  }
-
-  if (successfulReferrals >= 10) {
-    return {
-      title: "Purple Icon",
-      icon: "✦",
-      target: 100,
-      description: "You've become a Purple Icon. Keep growing the community.",
-    };
-  }
-
-  if (successfulReferrals >= 1) {
-    return {
-      title: "Purple Inspirer",
-      icon: "✦",
-      target: 10,
-      description: "Your first successful membership referral.",
-    };
-  }
-
-  return {
-    title: "Start Inspiring",
-    icon: "✦",
-    target: 1,
-    description: "Invite your first person to Purple.",
-  };
-}
-
-/* =========================================================
-   PAGE
-========================================================= */
-
-export default function GuestPassClient() {
+export default function GuestInvitesClient() {
+  const [invites, setInvites] = useState([]);
+  const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [data, setData] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
   const [error, setError] = useState("");
-  const [selectedInvite, setSelectedInvite] = useState(null);
-  const [copied, setCopied] = useState(false);
-  const [query, setQuery] = useState("");
+  const [success, setSuccess] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [copied, setCopied] = useState("");
+  const [form, setForm] = useState({ inviterMemberId: "", guestName: "", guestMobile: "", guestEmail: "" });
+  const limit = 20;
 
-  // The popup renders into document.body, so wait until mounted.
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // Lock page scroll and close on Escape while the popup is open.
-  useEffect(() => {
-    if (!selectedInvite) return;
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    function handleKeyDown(e) {
-      if (e.key === "Escape") setSelectedInvite(null);
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [selectedInvite]);
-
-  // ---------------- LOAD ----------------
-
-  async function loadInvites() {
+  const fetchInvites = useCallback(async (currentPage, currentSearch, currentStatus) => {
     try {
       setLoading(true);
       setError("");
-
-      const response = await fetch("/api/auth/user/guest-pass", {
-        method: "GET",
-        cache: "no-store",
-      });
-
+      const params = new URLSearchParams({ page: String(currentPage), limit: String(limit), status: currentStatus, includeMembers: "true" });
+      if (currentSearch.trim()) params.set("search", currentSearch.trim());
+      const response = await fetch(`/api/admin/guest-passes?${params}`, { cache: "no-store" });
       const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result?.message || "Unable to load referrals.");
-      }
-
-      setData(result);
+      if (!response.ok) throw new Error(result.message || "Could not load guest invites.");
+      setInvites(result.invites || []);
+      setMembers(result.members || []);
+      setPagination(result.pagination || { page: currentPage, limit, total: 0, totalPages: 0 });
     } catch (err) {
-      console.error("LOAD REFERRALS ERROR:", err);
-      setError(err?.message || "Unable to load your referrals.");
+      setError(err.message || "Could not load guest invites.");
     } finally {
       setLoading(false);
     }
-  }
-
-  useEffect(() => {
-    loadInvites();
   }, []);
 
-  // ---------------- SUMMARY ----------------
+  useEffect(() => { fetchInvites(1, "", "ALL"); }, [fetchInvites]);
+  useEffect(() => {
+    const timer = setTimeout(() => { setPage(1); fetchInvites(1, search, status); }, 350);
+    return () => clearTimeout(timer);
+  }, [search, status, fetchInvites]);
 
-  const summary = data?.summary || {
-    totalInvites: 0,
-    registeredGuests: 0,
-    attendedGuests: 0,
-    successfulReferrals: 0,
-    pendingInvites: 0,
-  };
-
-  const invites = data?.invites || [];
-  const successful = summary.successfulReferrals || 0;
-
-  const milestone = useMemo(() => getMilestone(successful), [successful]);
-
-  const progress = useMemo(() => {
-    if (successful >= 100) {
-      return { percentage: 100, target: 100, remaining: 0 };
+  async function createInvite(event) {
+    event.preventDefault();
+    setSaving(true); setError(""); setSuccess("");
+    try {
+      const response = await fetch("/api/admin/guest-passes", {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(form),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Could not create invite.");
+      setShowCreate(false);
+      setForm({ inviterMemberId: "", guestName: "", guestMobile: "", guestEmail: "" });
+      setSuccess("Guest invite created. Copy its invite link from the table to share it.");
+      setPage(1);
+      await fetchInvites(1, search, status);
+    } catch (err) {
+      setError(err.message || "Could not create invite.");
+    } finally {
+      setSaving(false);
     }
+  }
 
-    if (successful >= 10) {
-      return {
-        percentage: Math.min(100, ((successful - 10) / 90) * 100),
-        target: 100,
-        remaining: 100 - successful,
-      };
-    }
-
-    if (successful >= 1) {
-      return {
-        percentage: Math.min(100, ((successful - 1) / 9) * 100),
-        target: 10,
-        remaining: 10 - successful,
-      };
-    }
-
-    return { percentage: 0, target: 1, remaining: 1 };
-  }, [successful]);
-
-  const filteredInvites = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return invites;
-
-    return invites.filter(
-      (invite) =>
-        invite.guestName?.toLowerCase().includes(q) ||
-        invite.guestMobile?.includes(q) ||
-        invite.event?.name?.toLowerCase().includes(q)
-    );
-  }, [invites, query]);
-
-  // ---------------- COPY ----------------
-
-  async function copyInvite(invite) {
-    if (!invite?.inviteUrl) return;
-
+  async function copyLink(invite) {
+    if (!invite.inviteUrl) return setError("Invite link is unavailable.");
     try {
       await navigator.clipboard.writeText(invite.inviteUrl);
-      setCopied(invite.id);
-      setTimeout(() => setCopied(false), 1800);
-    } catch (err) {
-      console.error(err);
+      setCopied(invite._id); setSuccess("Invite link copied.");
+      setTimeout(() => setCopied(""), 1600);
+    } catch {
+      setError("Unable to copy the invite link. Check browser clipboard permissions.");
     }
   }
 
-  // ---------------- WHATSAPP ----------------
-
-  function shareWhatsApp(invite) {
-    if (!invite?.inviteUrl) return;
-
-    const message =
-      `Hey ${invite.guestName}, I’ve invited you to a Purple experience.\n\n` +
-      `Register here:\n${invite.inviteUrl}`;
-
-    // wa.me needs the country code: add 91 to a 10-digit Indian number
-    const digits = String(invite.guestMobile || "").replace(/\D/g, "");
-    const number = digits.length === 10 ? `91${digits}` : digits;
-
-    const url =
-      `https://wa.me/${number}` + `?text=${encodeURIComponent(message)}`;
-
-    window.open(url, "_blank", "noopener,noreferrer");
+  async function goToPage(nextPage) {
+    if (nextPage < 1 || nextPage > pagination.totalPages) return;
+    setPage(nextPage);
+    await fetchInvites(nextPage, search, status);
   }
 
-  // ---------------- NATIVE SHARE ----------------
+  const pageCounts = {
+    invited: invites.filter((item) => item.status === "INVITED").length,
+    registered: invites.filter((item) => item.status === "REGISTERED").length,
+    attended: invites.filter((item) => item.status === "ATTENDED").length,
+  };
 
-  async function shareInvite(invite) {
-    if (!invite?.inviteUrl) return;
+  return <main className="space-y-6 font-sans">
+    <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <div><p className="text-sm text-white/40">Admin Management</p><h1 className="mt-1 text-3xl font-bold text-white">Guest Invites</h1><p className="mt-2 text-sm text-white/40">Create invite links and track registration, attendance and conversion.</p></div>
+      <button type="button" onClick={() => { setError(""); setShowCreate(true); }} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b9d63b] px-5 py-3 text-sm font-semibold text-black hover:bg-[#c8e64a]"><Plus size={17} /> Create guest invite</button>
+    </header>
 
-    const shareData = {
-      title: "Purple Invitation",
-      text: `You're invited to a Purple experience by ${invite.guestName}.`,
-      url: invite.inviteUrl,
-    };
+    {success && <div className="flex items-center gap-3 rounded-xl border border-[#b9d63b]/20 bg-[#b9d63b]/10 px-4 py-3 text-sm text-[#b9d63b]"><CheckCircle2 size={18} /><span>{success}</span><button className="ml-auto" onClick={() => setSuccess("")} aria-label="Dismiss"><X size={16} /></button></div>}
+    {error && <div className="flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-300"><AlertCircle size={18} /><span>{error}</span><button className="ml-auto" onClick={() => setError("")} aria-label="Dismiss"><X size={16} /></button></div>}
 
-    if (typeof navigator !== "undefined" && navigator.share) {
-      try {
-        await navigator.share(shareData);
-        return;
-      } catch (err) {
-        if (err?.name === "AbortError") return;
-      }
-    }
-
-    await copyInvite(invite);
-  }
-
-  // ---------------- DOWNLOAD QR ----------------
-
-  function downloadQR(invite) {
-    if (!invite?.inviteUrl) return;
-
-    const svg = document.getElementById(`invite-qr-${invite.id}`);
-    if (!svg) return;
-
-    const source = new XMLSerializer().serializeToString(svg);
-    const svgBlob = new Blob([source], {
-      type: "image/svg+xml;charset=utf-8",
-    });
-    const url = URL.createObjectURL(svgBlob);
-    const image = new Image();
-
-    image.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 1200;
-      canvas.height = 1200;
-
-      const context = canvas.getContext("2d");
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 100, 100, 1000, 1000);
-
-      URL.revokeObjectURL(url);
-
-      const link = document.createElement("a");
-      link.href = canvas.toDataURL("image/png");
-      link.download = `purple-invite-${invite.guestName
-        .replace(/\s+/g, "-")
-        .toLowerCase()}.png`;
-
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    };
-
-    image.src = url;
-  }
-
-  // ---------------- LOADING ----------------
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center font-sans">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-6 w-6 animate-spin text-[#6a3f9e]" />
-          <p className="text-sm text-[#6f6577]">
-            Loading your Purple community...
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // ---------------- MAIN ----------------
-
-  return (
-    <div className="space-y-6 font-sans text-[#24112f]">
-      {/* ================= HEADER ================= */}
-
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-[#1a0f24] sm:text-4xl">
-            Your Purple Circle
-          </h1>
-
-          <p className="mt-2 max-w-xl text-sm leading-6 text-[#6f6577] sm:text-base">
-            Invite people, help them experience Purple, and grow your journey
-            from Inspirer to Icon to Ambassador.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            window.location.href = "/dashboard/events";
-          }}
-          className={LIME_BTN}
-        >
-          <UserPlus size={16} />
-          Invite someone
-        </button>
-      </header>
-
-      {/* ================= ERROR ================= */}
-
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-        >
-          <X size={16} />
-          {error}
-        </div>
-      )}
-
-      {/* ================= OVERVIEW ================= */}
-
-      <section className={`${CARD} p-6 sm:p-8`}>
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          {/* Level */}
-          <div className="flex items-center gap-4">
-            <div className={`h-14 w-14 text-2xl ${LIME_TILE}`}>
-              {milestone.icon}
-            </div>
-
-            <div>
-              <p className="text-xs font-medium text-[#6a3f9e]">
-                Current journey
-              </p>
-
-              <h2 className="text-2xl font-bold tracking-tight text-[#24112f]">
-                {milestone.title}
-              </h2>
-
-              <p className="mt-0.5 text-xs text-[#6f6577]">
-                {milestone.description}
-              </p>
-            </div>
-          </div>
-
-          {/* Counts */}
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
-            <SummaryItem value={summary.totalInvites} label="Invited" />
-            <SummaryItem value={summary.attendedGuests} label="Experienced" />
-            <SummaryItem
-              value={summary.successfulReferrals}
-              label="Members"
-              highlight
-            />
-          </div>
-        </div>
-
-        {/* Progress */}
-        <div className="mt-8 border-t border-[#ECE6F3] pt-6">
-          <div className="mb-3 flex items-end justify-between gap-3">
-            <div>
-              <p className="text-sm font-semibold text-[#24112f]">
-                Referral journey
-              </p>
-
-              <p className="text-xs text-[#6f6577]">
-                {successful >= 100
-                  ? "Purple Ambassador achieved"
-                  : `${progress.remaining} more successful ${
-                      progress.remaining === 1 ? "referral" : "referrals"
-                    } to reach ${progress.target}.`}
-              </p>
-            </div>
-
-            <span className="text-sm font-bold text-[#4B176B]">
-              {successful}/100
-            </span>
-          </div>
-
-          <div
-            className="h-2.5 overflow-hidden rounded-full bg-[#F1EAF8]"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress.percentage)}
-          >
-            <div
-              className="h-full min-w-[8px] rounded-full bg-[#B9D63B] transition-all duration-700"
-              style={{ width: `${progress.percentage}%` }}
-            />
-          </div>
-
-          <div className="mt-3 grid grid-cols-3 text-[11px] text-[#9a929d]">
-            <span className={successful >= 1 ? "font-semibold text-[#4B176B]" : ""}>
-              1 · Inspirer
-            </span>
-            <span
-              className={`text-center ${
-                successful >= 10 ? "font-semibold text-[#4B176B]" : ""
-              }`}
-            >
-              10 · Icon
-            </span>
-            <span
-              className={`text-right ${
-                successful >= 100 ? "font-semibold text-[#4B176B]" : ""
-              }`}
-            >
-              100 · Ambassador
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* ================= INVITES TABLE ================= */}
-
-      <section className={`${CARD} overflow-hidden`}>
-        {/* Toolbar */}
-        <div className="flex flex-col gap-3 border-b border-[#ECE6F3] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div className="flex items-center gap-3">
-            <h2 className="text-sm font-bold text-[#24112f]">My invitations</h2>
-
-            <span className="rounded-full bg-[#F1EAF8] px-2.5 py-0.5 text-[11px] font-semibold text-[#6a3f9e]">
-              {invites.length}
-            </span>
-          </div>
-
-          <div className="relative w-full sm:w-64">
-            <Search
-              size={14}
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8b7898]"
-            />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by name, mobile or experience"
-              aria-label="Search invitations"
-              className="w-full rounded-full border border-[#E3DAEE] bg-[#FAF8FD] py-2 pl-9 pr-4 text-xs text-[#24112f] outline-none transition placeholder:text-[#aaa0b0] focus:border-[#6a3f9e]/50 focus:bg-white focus:ring-4 focus:ring-[#6a3f9e]/10"
-            />
-          </div>
-        </div>
-
-        {invites.length === 0 ? (
-          <div className="px-6 py-16 text-center">
-            <div className={`mx-auto h-16 w-16 rounded-2xl ${ICON_TILE}`}>
-              <Users size={26} />
-            </div>
-
-            <h3 className="mt-5 text-xl font-bold text-[#24112f]">
-              No invitations yet
-            </h3>
-
-            <p className="mx-auto mt-2 max-w-sm text-sm text-[#6f6577]">
-              Invite someone to your next Purple experience and start your
-              Inspirer journey.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] border-collapse text-left">
-              <thead>
-                <tr className="border-b border-[#ECE6F3] bg-[#FAF8FD] text-[11px] font-medium text-[#8a8190]">
-                  <Th icon={UserRound}>Name</Th>
-                  <Th icon={Tag}>Status</Th>
-                  <Th icon={Phone}>Mobile</Th>
-                  <Th icon={CalendarDays}>Experience</Th>
-                  <Th icon={Clock3}>Invited</Th>
-                  <th className="px-4 py-2.5" />
-                </tr>
-              </thead>
-
-              <tbody>
-                {filteredInvites.map((invite) => (
-                  <InviteRow
-                    key={invite.id}
-                    invite={invite}
-                    copied={copied === invite.id}
-                    onCopy={copyInvite}
-                    onWhatsApp={shareWhatsApp}
-                    onDownload={downloadQR}
-                    onOpen={() => setSelectedInvite(invite)}
-                  />
-                ))}
-
-                {filteredInvites.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className="px-6 py-10 text-center text-xs text-[#8a8190]"
-                    >
-                      No invitations match “{query}”.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Footer count */}
-        {invites.length > 0 && (
-          <div className="border-t border-[#ECE6F3] px-5 py-3 text-[11px] text-[#9a929d] sm:px-6">
-            {filteredInvites.length}{" "}
-            {filteredInvites.length === 1 ? "invitation" : "invitations"}
-          </div>
-        )}
-      </section>
-
-      {/* Hidden QR codes used for PNG download */}
-      <div className="pointer-events-none fixed -left-[9999px] top-0">
-        {invites
-          .filter((invite) => invite.inviteUrl)
-          .map((invite) => (
-            <QRCodeSVG
-              key={invite.id}
-              id={`invite-qr-${invite.id}`}
-              value={invite.inviteUrl}
-              size={1000}
-            />
-          ))}
-      </div>
-
-      {/* ================= DETAIL POPUP (portal) ================= */}
-
-      {mounted &&
-        selectedInvite &&
-        createPortal(
-          <InviteModal
-            invite={selectedInvite}
-            copied={copied === selectedInvite.id}
-            onCopy={copyInvite}
-            onWhatsApp={shareWhatsApp}
-            onShare={shareInvite}
-            onDownload={downloadQR}
-            onClose={() => setSelectedInvite(null)}
-          />,
-          document.body
-        )}
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Stat icon={Users} label="Total matching invites" value={pagination.total} />
+      <Stat icon={Clock3} label="Invited on this page" value={pageCounts.invited} />
+      <Stat icon={UserCheck} label="Registered on this page" value={pageCounts.registered} />
+      <Stat icon={CheckCircle2} label="Attended on this page" value={pageCounts.attended} />
     </div>
-  );
-}
 
-/* =========================================================
-   SMALL COMPONENTS
-========================================================= */
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4"><div className="flex flex-col gap-3 md:flex-row">
+      <div className="relative flex-1"><Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search guest, inviter, email or mobile..." className="h-12 w-full rounded-xl border border-white/10 bg-[#0d0913] pl-11 pr-4 text-sm text-white outline-none placeholder:text-white/25 focus:border-[#b9d63b]/50" /></div>
+      <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-12 rounded-xl border border-white/10 bg-[#0d0913] px-4 text-sm text-white outline-none">{STATUSES.map((s) => <option key={s} value={s}>{s === "ALL" ? "All statuses" : s}</option>)}</select>
+      <button type="button" onClick={() => fetchInvites(page, search, status)} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-white/10 px-4 text-sm text-white/70 hover:bg-white/5"><RefreshCw size={16} /> Refresh</button>
+    </div></section>
 
-function SummaryItem({ value, label, highlight = false }) {
-  return (
-    <div
-      className={`min-w-[90px] rounded-2xl px-4 py-3 ${
-        highlight
-          ? "border border-[#B9D63B]/50 bg-[#F4F9DC]"
-          : "border border-[#ECE6F3] bg-[#FAF8FD]"
-      }`}
-    >
-      <p
-        className={`text-2xl font-bold ${
-          highlight ? "text-[#44590d]" : "text-[#24112f]"
-        }`}
-      >
-        {value}
-      </p>
+    <section className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]"><div className="overflow-x-auto"><table className="w-full min-w-[1000px]">
+      <thead><tr className="border-b border-white/10">{["Guest", "Invited by", "Status", "Event", "Created", "Invite link"].map((h) => <th key={h} className="px-5 py-4 text-left text-xs font-medium uppercase tracking-wider text-white/35">{h}</th>)}</tr></thead>
+      <tbody>
+        {loading ? Array.from({ length: 5 }).map((_, i) => <tr key={i}>{Array.from({ length: 6 }).map((__, j) => <td key={j} className="px-5 py-5"><div className="h-4 w-24 animate-pulse rounded bg-white/5" /></td>)}</tr>)
+        : invites.length === 0 ? <tr><td colSpan={6} className="px-6 py-16 text-center"><Ticket size={38} className="mx-auto text-white/10" /><p className="mt-4 text-sm font-medium text-white/50">No guest invites found</p><p className="mt-1 text-xs text-white/30">Create an invite to get started.</p></td></tr>
+        : invites.map((invite) => <tr key={invite._id} className="border-b border-white/5 last:border-0">
+          <td className="px-5 py-4"><p className="text-sm font-medium text-white">{invite.guestName || "Guest"}</p><p className="mt-1 text-xs text-white/35">{invite.guestMobile || invite.guestEmail || "Contact not provided"}</p></td>
+          <td className="px-5 py-4"><p className="text-sm text-white/80">{invite.inviterName || "Unknown member"}</p><p className="mt-1 text-xs text-white/35">{invite.inviterMobile || invite.inviterEmail || "—"}</p></td>
+          <td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyle(invite.status)}`}>{invite.status || "INVITED"}</span></td>
+          <td className="px-5 py-4 text-sm text-white/60">{invite.eventName || (invite.eventId ? String(invite.eventId) : "No event linked")}</td>
+          <td className="px-5 py-4 text-sm text-white/50">{dateLabel(invite.createdAt)}</td>
+          <td className="px-5 py-4"><button type="button" onClick={() => copyLink(invite)} disabled={!invite.inviteUrl} className="inline-flex items-center gap-1.5 rounded-lg bg-[#b9d63b] px-3 py-2 text-xs font-semibold text-black hover:bg-[#c8e64a] disabled:opacity-40"><Copy size={14} />{copied === invite._id ? "Copied" : "Copy link"}</button></td>
+        </tr>)}
+      </tbody>
+    </table></div>
+    {!loading && pagination.totalPages > 1 && <div className="flex items-center justify-between border-t border-white/10 px-5 py-4"><p className="text-sm text-white/40">Page <span className="text-white">{pagination.page}</span> of <span className="text-white">{pagination.totalPages}</span> · {pagination.total} invites</p><div className="flex gap-2"><button disabled={page <= 1} onClick={() => goToPage(page - 1)} className="rounded-lg border border-white/10 p-2 text-white/50 disabled:opacity-30"><ChevronLeft size={17} /></button><button disabled={page >= pagination.totalPages} onClick={() => goToPage(page + 1)} className="rounded-lg border border-white/10 p-2 text-white/50 disabled:opacity-30"><ChevronRight size={17} /></button></div></div>}
+    </section>
 
-      <p className="mt-0.5 text-[11px] font-semibold text-[#6f6577]">{label}</p>
-    </div>
-  );
-}
-
-function Th({ icon: Icon, children }) {
-  return (
-    <th className="px-4 py-2.5 font-medium first:pl-5 sm:first:pl-6">
-      <span className="flex items-center gap-1.5">
-        <Icon size={13} className="text-[#8b7898]" />
-        {children}
-      </span>
-    </th>
-  );
-}
-
-function StatusTag({ status }) {
-  const config = STATUS_CONFIG[status] || STATUS_CONFIG.INVITED;
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${config.className}`}
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${config.dot}`} />
-      {config.label}
-    </span>
-  );
-}
-
-/* =========================================================
-   TABLE ROW
-========================================================= */
-
-function InviteRow({ invite, copied, onCopy, onWhatsApp, onDownload, onOpen }) {
-  return (
-    <tr
-      onClick={onOpen}
-      className="group cursor-pointer border-b border-[#F1ECF6] text-xs transition last:border-b-0 hover:bg-[#FAF8FD]"
-    >
-      {/* Name */}
-      <td className="py-3 pl-5 pr-4 sm:pl-6">
-        <div className="flex items-center gap-2.5">
-          <div
-            className={`h-8 w-8 rounded-lg ${
-              invite.isMember ? LIME_TILE : ICON_TILE
-            }`}
-          >
-            {invite.isMember ? <Check size={15} /> : <UserPlus size={14} />}
-          </div>
-
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-[#24112f]">
-              {invite.guestName}
-            </p>
-
-            {invite.isMember && (
-              <p className="text-[10px] font-semibold text-[#5a7000]">
-                Purple Inspirer
-              </p>
-            )}
-          </div>
-        </div>
-      </td>
-
-      {/* Status */}
-      <td className="px-4 py-3">
-        <StatusTag status={invite.status} />
-      </td>
-
-      {/* Mobile */}
-      <td className="px-4 py-3 text-[#4a4150] tabular-nums">
-        {invite.guestMobile || "—"}
-      </td>
-
-      {/* Experience */}
-      <td className="px-4 py-3 text-[#4a4150]">
-        {invite.event?.name || "Purple Experience"}
-      </td>
-
-      {/* Invited */}
-      <td className="whitespace-nowrap px-4 py-3 text-[#8a8190]">
-        {formatDate(invite.createdAt)}
-      </td>
-
-      {/* Actions */}
-      <td
-        className="px-4 py-3 pr-5 sm:pr-6"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-center justify-end gap-1.5">
-          {invite.inviteUrl && (
-            <>
-              <button
-                type="button"
-                onClick={() => onCopy(invite)}
-                className={`${OUTLINE_BTN} h-8 px-3 text-[11px] text-[#4B176B]`}
-              >
-                {copied ? (
-                  <Check size={13} className="text-[#5a7000]" />
-                ) : (
-                  <Copy size={13} />
-                )}
-                {copied ? "Copied" : "Copy"}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onWhatsApp(invite)}
-                className={`${OUTLINE_BTN} h-8 px-3 text-[11px] text-[#1b8a4a]`}
-              >
-                WhatsApp
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onDownload(invite)}
-                title="Download QR"
-                aria-label="Download QR"
-                className={`${OUTLINE_BTN} h-8 w-8 text-[#4B176B]`}
-              >
-                <QrCode size={14} />
-              </button>
-            </>
-          )}
-
-          <ChevronRight
-            size={16}
-            className="ml-1 text-[#b8afbd] transition group-hover:translate-x-0.5 group-hover:text-[#4B176B]"
-          />
-        </div>
-      </td>
-    </tr>
-  );
-}
-
-/* =========================================================
-   MODAL
-========================================================= */
-
-function InviteModal({
-  invite,
-  copied,
-  onCopy,
-  onWhatsApp,
-  onShare,
-  onDownload,
-  onClose,
-}) {
-  const hasLink = Boolean(invite.inviteUrl);
-
-  const details = [
-    formatDate(invite.event?.date),
-    invite.event?.startTime,
-    invite.event?.location,
-  ].filter(Boolean);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Purple invitation"
-      className="fixed inset-0 z-[1000] flex items-center justify-center bg-[#24112f]/35 p-4 font-sans"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-3xl border border-[#ECE6F3] bg-white text-[#24112f] shadow-[0_24px_60px_rgba(36,17,47,0.25)]"
-      >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#F1ECF6] px-5 pb-4 pt-5">
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[#6a3f9e]">
-              Purple invitation
-            </p>
-
-            <h2 className="mt-1 truncate text-lg font-bold leading-tight tracking-tight text-[#1a0f24]">
-              {invite.guestName}
-            </h2>
-
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <StatusTag status={invite.status} />
-
-              {invite.isMember && (
-                <span className="rounded-full bg-[#EDF5C8] px-2.5 py-0.5 text-[11px] font-semibold text-[#44590d]">
-                  Purple Inspirer
-                </span>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className={`${OUTLINE_BTN} h-8 w-8 shrink-0 text-[#4B176B]`}
-          >
-            <X size={15} />
-          </button>
-        </div>
-
-        <div className="space-y-3 p-5">
-          {/* Event */}
-          <div className={`${SOFT_BOX} px-3.5 py-3`}>
-            <div className="flex items-center gap-1.5">
-              <CalendarDays size={13} className="text-[#6a3f9e]" />
-              <span className="truncate text-xs font-semibold text-[#24112f]">
-                {invite.event?.name || "Purple Experience"}
-              </span>
-            </div>
-
-            {details.length > 0 && (
-              <p className="mt-1 text-[11px] leading-4 text-[#6f6577]">
-                {details.join(" · ")}
-              </p>
-            )}
-          </div>
-
-          {hasLink ? (
-            <div className="flex items-stretch gap-3">
-              {/* QR */}
-              <div className="flex shrink-0 flex-col items-center rounded-2xl border border-[#ECE6F3] bg-[#FAF8FD] p-2.5">
-                <div className="rounded-xl border border-[#ECE6F3] bg-white p-1.5">
-                  <QRCodeSVG
-                    value={invite.inviteUrl}
-                    size={104}
-                    level="H"
-                    fgColor="#24112f"
-                    bgColor="#ffffff"
-                  />
-                </div>
-
-                <a
-                  href={invite.inviteUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 flex items-center gap-1 text-[10px] font-semibold text-[#4B176B] hover:underline"
-                >
-                  Open page
-                  <ExternalLink size={10} />
-                </a>
-              </div>
-
-              {/* Actions */}
-              <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onShare(invite)}
-                  className="flex items-center justify-center gap-1.5 rounded-full bg-[#B9D63B] px-3 py-2 text-xs font-semibold text-[#1E2A00] transition hover:bg-[#c6e04a] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#B9D63B]/40 active:scale-[0.98]"
-                >
-                  <Share2 size={14} />
-                  Share
-                </button>
-
-                <ModalButton
-                  onClick={() => onWhatsApp(invite)}
-                  label="WhatsApp"
-                  green
-                />
-
-                <ModalButton
-                  onClick={() => onCopy(invite)}
-                  icon={copied ? Check : Copy}
-                  label={copied ? "Copied" : "Copy link"}
-                />
-
-                <ModalButton
-                  onClick={() => onDownload(invite)}
-                  icon={QrCode}
-                  label="Download QR"
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-4 text-amber-800">
-              This invitation was created before share links were enabled.
-              Create a new invitation to get a link and QR code.
-            </div>
-          )}
-        </div>
+    {showCreate && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) setShowCreate(false); }}>
+      <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-[#17111f] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/10 px-6 py-5"><div><h2 className="text-lg font-semibold text-white">Create guest invite</h2><p className="mt-1 text-sm text-white/40">Create a unique invite link for guest registration.</p></div><button type="button" disabled={saving} onClick={() => setShowCreate(false)} className="rounded-lg p-2 text-white/40 hover:bg-white/5 disabled:opacity-40"><X size={20} /></button></div>
+        <form onSubmit={createInvite} className="space-y-4 p-6">
+          <div><label className="mb-2 block text-sm font-medium text-white/70">Inviting member *</label><select required value={form.inviterMemberId} onChange={(e) => setForm({ ...form, inviterMemberId: e.target.value })} className="h-12 w-full rounded-xl border border-white/10 bg-black/20 px-3 text-sm text-white outline-none focus:border-[#b9d63b]/50"><option value="">Select member</option>{members.map((m) => <option key={m._id} value={m._id}>{m.name}{m.mobile ? ` · ${m.mobile}` : ""}{m.email ? ` · ${m.email}` : ""}</option>)}</select></div>
+          <div><label className="mb-2 block text-sm font-medium text-white/70">Guest name *</label><input required value={form.guestName} onChange={(e) => setForm({ ...form, guestName: e.target.value })} placeholder="Enter guest name" className="h-12 w-full rounded-xl border border-white/10 bg-black/20 px-4 text-sm text-white outline-none placeholder:text-white/20 focus:border-[#b9d63b]/40" /></div>
+          <div className="grid gap-4 sm:grid-cols-2"><div><label className="mb-2 block text-sm font-medium text-white/70">Guest mobile</label><input inputMode="numeric" maxLength={10} value={form.guestMobile} onChange={(e) => setForm({ ...form, guestMobile: e.target.value.replace(/\\D/g, "").slice(0, 10) })} placeholder="10-digit mobile" className="h-12 w-full rounded-xl border border-white/10 bg-black/20 px-4 text-sm text-white outline-none placeholder:text-white/20 focus:border-[#b9d63b]/40" /></div><div><label className="mb-2 block text-sm font-medium text-white/70">Guest email</label><input type="email" value={form.guestEmail} onChange={(e) => setForm({ ...form, guestEmail: e.target.value })} placeholder="guest@example.com" className="h-12 w-full rounded-xl border border-white/10 bg-black/20 px-4 text-sm text-white outline-none placeholder:text-white/20 focus:border-[#b9d63b]/40" /></div></div>
+          <p className="text-xs text-white/35">At least one contact method is required. Invites are unlimited; each invite has a unique token.</p>
+          <div className="flex gap-3 pt-2"><button type="button" disabled={saving} onClick={() => setShowCreate(false)} className="flex-1 rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-white/60 hover:bg-white/5">Cancel</button><button type="submit" disabled={saving || !form.inviterMemberId || !form.guestName.trim() || (!form.guestMobile.trim() && !form.guestEmail.trim())} className="flex-1 rounded-xl bg-[#b9d63b] px-4 py-3 text-sm font-semibold text-black hover:bg-[#c8e64a] disabled:opacity-50">{saving ? "Creating..." : "Create invite"}</button></div>
+        </form>
       </div>
-    </div>
-  );
-}
-
-function ModalButton({ onClick, disabled, icon: Icon, label, green = false }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={`${OUTLINE_BTN} px-3 py-2 text-xs ${
-        green ? "text-[#1b8a4a]" : "text-[#4B176B]"
-      }`}
-    >
-      {Icon && <Icon size={14} className={green ? "" : "text-[#6a3f9e]"} />}
-      {label}
-    </button>
-  );
+    </div>}
+  </main>;
 }

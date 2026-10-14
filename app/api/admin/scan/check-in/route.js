@@ -1,12 +1,12 @@
 
 import { NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
-
 import { auth } from "@/lib/auth";
 import { getDB } from "@/lib/db";
 
 const ACTIVE_REGISTRATION_STATUSES = ["REGISTERED"];
 const ACTIVE_MEMBERSHIP_STATUSES = ["ACTIVE"];
+const EVENT_TIME_ZONE = "Asia/Kolkata";
 
 function response(message, status = 400, extra = {}) {
   return NextResponse.json(
@@ -17,9 +17,7 @@ function response(message, status = 400, extra = {}) {
 
 function asId(value) {
   if (!value) return null;
-
   const id = value.toString();
-
   return ObjectId.isValid(id) ? new ObjectId(id) : null;
 }
 
@@ -27,18 +25,109 @@ function idString(value) {
   return value ? value.toString() : "";
 }
 
+// Normalize the event's calendar date using India time for Date values.
+// Date-only strings such as "2026-10-18" retain their calendar date.
 function eventDateKey(value) {
   if (!value) return "";
 
-  if (value instanceof Date) {
-    return [
-      value.getFullYear(),
-      String(value.getMonth() + 1).padStart(2, "0"),
-      String(value.getDate()).padStart(2, "0"),
-    ].join("-");
+  if (typeof value === "string") {
+    const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1];
   }
 
-  return String(value).slice(0, 10);
+  const date = value instanceof Date ? value : new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: EVENT_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+
+  const get = (type) =>
+    parts.find((part) => part.type === type)?.value || "";
+
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function isSundayDateKey(dateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey || "")) {
+    return false;
+  }
+
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === dateKey &&
+    date.getUTCDay() === 0
+  );
+}
+
+/*
+ * SHARED CHECK-IN POLICY
+ *
+ * Applies to every QR type and every attendance type.
+ * A member can check in:
+ * - Only once for a particular event.
+ * - Only once across all events on a Sunday.
+ *
+ * This uses attendance.memberId as the identity of the person
+ * whose attendance is being restricted.
+ */
+async function validateAttendancePolicy({
+  db,
+  memberId,
+  event,
+  dateKey,
+}) {
+  if (!memberId) {
+    return response(
+      "Unable to identify the attending member.",
+      400
+    );
+  }
+
+  if (!dateKey) {
+    return response("The event has no valid date.", 400);
+  }
+
+  const isSunday = isSundayDateKey(dateKey);
+
+  const conditions = [{ eventId: event._id }];
+
+  if (isSunday) {
+    // Block any attendance for this member on the same Sunday,
+    // including older records that do not have isSunday populated.
+    conditions.push({ eventDateKey: dateKey });
+  }
+
+  const existing = await db.collection("attendance").findOne({
+    memberId,
+    $or: conditions,
+  });
+
+  if (!existing) return null;
+
+  if (idString(existing.eventId) === idString(event._id)) {
+    return response(
+      "This member has already checked in for this event. A second scan using another QR type is not allowed.",
+      409,
+      { code: "ALREADY_CHECKED_IN" }
+    );
+  }
+
+  if (isSunday) {
+    return response(
+      "This member has already checked in for an event this Sunday. Only one event at one club is allowed per Sunday.",
+      409,
+      { code: "SUNDAY_ATTENDANCE_LIMIT" }
+    );
+  }
+
+  return null;
 }
 
 function getRole(session, member) {
@@ -101,7 +190,9 @@ function clubAssignedToMember(club, operatorId) {
     "assignedCoachIds",
   ];
 
-  return fields.some((field) => sameId(club?.[field], operatorId));
+  return fields.some((field) =>
+    sameId(club?.[field], operatorId)
+  );
 }
 
 async function findActiveMembership(db, memberId, now) {
@@ -129,12 +220,11 @@ async function findActiveMembership(db, memberId, now) {
   );
 }
 
-async function authorizeScanner({
-  db,
-  session,
-  event,
-}) {
-  const roles = [String(session?.user?.role || "").toUpperCase()];
+async function authorizeScanner({ db, session, event }) {
+  const roles = [
+    String(session?.user?.role || "").toUpperCase(),
+  ];
+
   const operatorId = asId(session?.user?.memberId);
   const isAdmin = roles.includes("ADMIN");
 
@@ -154,7 +244,8 @@ async function authorizeScanner({
   ) {
     return {
       allowed: false,
-      message: "Only admins and authorized club coaches can scan QR codes.",
+      message:
+        "Only admins and authorized club coaches can scan QR codes.",
     };
   }
 
@@ -263,24 +354,14 @@ async function checkMemberIn({
     }
   }
 
-  // Block another check-in for this member on the same event date.
-  // eventId also blocks legacy records that don't have eventDateKey.
-  const alreadyAttended = await db.collection("attendance").findOne({
+  const policyError = await validateAttendancePolicy({
+    db,
     memberId,
-    type: "MEMBER",
-    $or: [
-      { eventDateKey: dateKey },
-      { eventId: event._id },
-    ],
+    event,
+    dateKey,
   });
 
-  if (alreadyAttended) {
-    return response(
-      "This member has already checked in for this date.",
-      409,
-      { code: "ALREADY_CHECKED_IN" }
-    );
-  }
+  if (policyError) return policyError;
 
   const attendance = {
     memberId,
@@ -295,6 +376,7 @@ async function checkMemberIn({
       membership.type ||
       "",
     eventDateKey: dateKey,
+    isSunday: isSundayDateKey(dateKey),
     checkedInAt: now,
     checkedInBy: operatorId || null,
     createdAt: now,
@@ -306,8 +388,6 @@ async function checkMemberIn({
       .collection("attendance")
       .insertOne(attendance);
 
-    // Keep an existing event registration in sync, if one exists.
-    // Registration is not required for universal member QR check-in.
     await db.collection("event_registrations").updateOne(
       {
         memberId,
@@ -355,9 +435,15 @@ async function checkMemberIn({
   } catch (error) {
     if (error?.code === 11000) {
       return response(
-        "This member has already checked in for this date.",
+        isSundayDateKey(dateKey)
+          ? "This member has already checked in for an event this Sunday."
+          : "This member has already checked in for this event.",
         409,
-        { code: "ALREADY_CHECKED_IN" }
+        {
+          code: isSundayDateKey(dateKey)
+            ? "SUNDAY_ATTENDANCE_LIMIT"
+            : "ALREADY_CHECKED_IN",
+        }
       );
     }
 
@@ -395,8 +481,30 @@ async function checkGuestIn({
     );
   }
 
+  // In this flow, registration.memberId identifies the member
+  // whose attendance is being recorded through the guest invite.
   const hostMemberId = registration.memberId;
   const dateKey = eventDateKey(event.date);
+
+  if (!dateKey) {
+    return response("The event has no valid date.", 400);
+  }
+
+  if (!hostMemberId) {
+    return response(
+      "The guest registration has no associated member. Check-in cannot continue.",
+      400
+    );
+  }
+
+  const policyError = await validateAttendancePolicy({
+    db,
+    memberId: hostMemberId,
+    event,
+    dateKey,
+  });
+
+  if (policyError) return policyError;
 
   const attendanceAlreadyExists = await db
     .collection("attendance")
@@ -406,10 +514,14 @@ async function checkGuestIn({
     });
 
   if (attendanceAlreadyExists) {
-    return response("This guest has already checked in.", 409);
+    return response(
+      "This registration has already been checked in.",
+      409,
+      { code: "ALREADY_CHECKED_IN" }
+    );
   }
 
-  // Reserve the registration first so concurrent scans cannot both pass.
+  // Claim the registration before consuming a pass.
   const registrationUpdate = await db
     .collection("event_registrations")
     .updateOne(
@@ -430,7 +542,7 @@ async function checkGuestIn({
 
   if (registrationUpdate.modifiedCount !== 1) {
     return response(
-      "This guest has already checked in or the registration is no longer active.",
+      "This registration has already been checked in or is no longer active.",
       409
     );
   }
@@ -453,7 +565,6 @@ async function checkGuestIn({
     );
 
     if (passUpdate.modifiedCount !== 1) {
-      // Best-effort rollback if the pass could not be consumed.
       await db.collection("event_registrations").updateOne(
         {
           _id: registration._id,
@@ -477,7 +588,7 @@ async function checkGuestIn({
   }
 
   const attendance = {
-    memberId: hostMemberId || null,
+    memberId: hostMemberId,
     eventId: event._id,
     clubId: clubId || event.clubId || null,
     registrationId: registration._id,
@@ -485,11 +596,13 @@ async function checkGuestIn({
     registrationType: "GUEST",
     status: "PRESENT",
     eventDateKey: dateKey,
+    isSunday: isSundayDateKey(dateKey),
     guestPassId: guestPass?._id || null,
     guestPassCode: guestPass?.code || null,
     guest: {
       name: registration.guest?.name || guestPass?.guestName || "",
-      mobile: registration.guest?.mobile || guestPass?.guestMobile || "",
+      mobile:
+        registration.guest?.mobile || guestPass?.guestMobile || "",
     },
     checkedInAt: now,
     checkedInBy: operatorId || null,
@@ -498,20 +611,19 @@ async function checkGuestIn({
   };
 
   try {
-    const inserted = await db.collection("attendance").insertOne(attendance);
+    const inserted = await db
+      .collection("attendance")
+      .insertOne(attendance);
 
     return NextResponse.json({
       success: true,
       type: "GUEST",
-      message: "Guest checked in successfully.",
+      message: "Check-in through guest invitation recorded successfully.",
       data: {
         attendanceId: inserted.insertedId.toString(),
         registrationId: registration._id.toString(),
         guestPassId: guestPass?._id?.toString() || null,
-        member: hostMemberId
-          ? { id: hostMemberId.toString() }
-          : null,
-        guest: attendance.guest,
+        member: { id: hostMemberId.toString() },
         event: {
           id: event._id.toString(),
           name: event.name || event.title || "",
@@ -525,8 +637,7 @@ async function checkGuestIn({
       },
     });
   } catch (error) {
-    // Avoid silently leaving a guest registration marked attended
-    // if attendance insertion failed.
+    // Roll back the registration and pass if attendance insertion fails.
     await db.collection("event_registrations").updateOne(
       {
         _id: registration._id,
@@ -557,7 +668,17 @@ async function checkGuestIn({
     }
 
     if (error?.code === 11000) {
-      return response("This guest has already checked in.", 409);
+      return response(
+        isSundayDateKey(dateKey)
+          ? "This member has already checked in for an event this Sunday."
+          : "This registration or member has already been checked in.",
+        409,
+        {
+          code: isSundayDateKey(dateKey)
+            ? "SUNDAY_ATTENDANCE_LIMIT"
+            : "ALREADY_CHECKED_IN",
+        }
+      );
     }
 
     throw error;
@@ -566,19 +687,11 @@ async function checkGuestIn({
 
 export async function POST(request) {
   try {
-    // =========================================
-    // AUTH
-    // =========================================
-
     const session = await auth();
 
     if (!session?.user) {
       return response("Unauthorized.", 401);
     }
-
-    // =========================================
-    // REQUEST
-    // =========================================
 
     const body = await request.json();
 
@@ -600,10 +713,6 @@ export async function POST(request) {
     const selectedEventId = new ObjectId(eventId);
     const now = new Date();
 
-    // =========================================
-    // EVENT
-    // =========================================
-
     const event = await db.collection("events").findOne({
       _id: selectedEventId,
       status: "PUBLISHED",
@@ -613,20 +722,17 @@ export async function POST(request) {
       return response("Event not found or unavailable.", 404);
     }
 
-    // =========================================
-    // SCANNER AUTHORIZATION / CLUB ASSIGNMENT
-    // =========================================
-
-    const scanner = await authorizeScanner({ db, session, event });
+    const scanner = await authorizeScanner({
+      db,
+      session,
+      event,
+    });
 
     if (!scanner.allowed) {
       return response(scanner.message, 403);
     }
 
-    // =========================================
-    // GUEST PASS QR: GP-...
-    // =========================================
-
+    // Guest pass QR: GP-...
     if (code.toUpperCase().startsWith("GP-")) {
       const guestPass = await db.collection("guest_passes").findOne({
         code: code.toUpperCase(),
@@ -677,11 +783,7 @@ export async function POST(request) {
       });
     }
 
-    // =========================================
-    // LEGACY EVENT REGISTRATION QR: ER-...
-    // Guest registration QR uses eventId for lookup.
-    // =========================================
-
+    // Legacy event registration QR: ER-...
     if (code.toUpperCase().startsWith("ER-")) {
       const registration = await db
         .collection("event_registrations")
@@ -712,8 +814,6 @@ export async function POST(request) {
         });
       }
 
-      // Legacy member registration QR: resolve its member, then
-      // apply the same active-membership and community restrictions.
       const legacyMember = await db.collection("members").findOne({
         _id: registration.memberId,
         isActive: true,
@@ -740,10 +840,7 @@ export async function POST(request) {
       });
     }
 
-    // =========================================
-    // UNIVERSAL MEMBER QR
-    // =========================================
-
+    // Universal member QR
     const member = await findMemberByUniversalQR(db, code);
 
     if (!member) {
@@ -774,7 +871,6 @@ export async function POST(request) {
     });
   } catch (error) {
     console.error("CHECK-IN ERROR:", error);
-
     return response("Failed to process check-in.", 500);
   }
 }

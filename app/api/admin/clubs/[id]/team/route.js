@@ -75,6 +75,7 @@ export async function PATCH(request, { params }) {
       );
     }
 
+    // Prevent duplicate coach assignments.
     const uniqueCoachIds = [...new Set(coachIds)];
 
     if (uniqueCoachIds.length !== coachIds.length) {
@@ -87,20 +88,34 @@ export async function PATCH(request, { params }) {
       );
     }
 
+    // Head Super Coach cannot also be a coach in this club.
     if (uniqueCoachIds.includes(headSuperCoachId)) {
       return NextResponse.json(
         {
           success: false,
-          message: "The Head cannot also occupy a coach position.",
+          message:
+            "The Head Super Coach cannot also occupy a coach position.",
         },
         { status: 400 }
       );
     }
 
     const db = await getDB();
-
     const clubObjectId = new ObjectId(id);
 
+    // Confirm the club exists.
+    const club = await db.collection("clubs").findOne({
+      _id: clubObjectId,
+    });
+
+    if (!club) {
+      return NextResponse.json(
+        { success: false, message: "Club not found." },
+        { status: 404 }
+      );
+    }
+
+    // Validate the Head Super Coach.
     const head = await db.collection("members").findOne({
       _id: new ObjectId(headSuperCoachId),
       role: "SUPERCOACH",
@@ -117,6 +132,7 @@ export async function PATCH(request, { params }) {
       );
     }
 
+    // Validate coaches.
     if (uniqueCoachIds.length > 0) {
       const validCoaches = await db
         .collection("members")
@@ -140,6 +156,112 @@ export async function PATCH(request, { params }) {
         );
       }
     }
+
+    /*
+     * Check whether any selected person is already assigned
+     * to another club as either:
+     * - Head Super Coach: superCoachId
+     * - Coach: coachIds
+     *
+     * Your club documents store these IDs as strings.
+     */
+
+    const selectedIds = [headSuperCoachId, ...uniqueCoachIds];
+
+    const existingAssignments = await db
+      .collection("clubs")
+      .find({
+        _id: { $ne: clubObjectId },
+        $or: [
+          {
+            superCoachId: { $in: selectedIds },
+          },
+          {
+            coachIds: { $in: selectedIds },
+          },
+        ],
+      })
+      .project({
+        name: 1,
+        city: 1,
+        superCoachId: 1,
+        coachIds: 1,
+      })
+      .toArray();
+
+    if (existingAssignments.length > 0) {
+      const conflicts = [];
+
+      for (const assignedClub of existingAssignments) {
+        const assignedHeadId = String(
+          assignedClub.superCoachId || ""
+        );
+
+        if (selectedIds.includes(assignedHeadId)) {
+          const member = await db.collection("members").findOne(
+            { _id: new ObjectId(assignedHeadId) },
+            { projection: { name: 1, mobile: 1 } }
+          );
+
+          conflicts.push({
+            memberId: assignedHeadId,
+            memberName: member?.name || "Unknown member",
+            role: "SUPERCOACH",
+            clubName: assignedClub.name || "Unnamed club",
+            city: assignedClub.city || "",
+          });
+        }
+
+        const assignedCoachIds = Array.isArray(assignedClub.coachIds)
+          ? assignedClub.coachIds.map(String)
+          : [];
+
+        for (const coachId of assignedCoachIds) {
+          if (!selectedIds.includes(coachId)) continue;
+
+          const member = await db.collection("members").findOne(
+            { _id: new ObjectId(coachId) },
+            { projection: { name: 1, mobile: 1 } }
+          );
+
+          conflicts.push({
+            memberId: coachId,
+            memberName: member?.name || "Unknown member",
+            role: "COACH",
+            clubName: assignedClub.name || "Unnamed club",
+            city: assignedClub.city || "",
+          });
+        }
+      }
+
+      // Remove duplicate conflict entries.
+      const uniqueConflicts = [
+        ...new Map(
+          conflicts.map((conflict) => [
+            `${conflict.memberId}-${conflict.clubName}-${conflict.role}`,
+            conflict,
+          ])
+        ).values(),
+      ];
+
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "One or more selected members are already assigned to another club. Remove those assignments before continuing.",
+          conflicts: uniqueConflicts,
+        },
+        { status: 409 }
+      );
+    }
+
+    /*
+     * Also prevent someone already assigned to another position
+     * within this club from being reassigned across roles.
+     *
+     * Since this is a full team update, the submitted team replaces
+     * the current team. People omitted from the new team are removed.
+     */
 
     const result = await db.collection("clubs").updateOne(
       { _id: clubObjectId },

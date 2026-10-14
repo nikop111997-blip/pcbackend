@@ -89,7 +89,7 @@ export default function LoginPage() {
       setLoginState("success");
 
       setTimeout(() => {
-        router.push("/admin");
+        router.push("/dashboard");
         router.refresh();
       }, 700);
     } catch (error) {

@@ -1,532 +1,127 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
 import { ObjectId } from "mongodb";
-
 import { auth } from "@/lib/auth";
 import { getDB } from "@/lib/db";
 
+const STATUSES = ["INVITED", "REGISTERED", "ATTENDED", "CONVERTED", "CANCELLED"];
+const adminOnly = (s) => s?.user && String(s.user.role || "").toUpperCase() === "ADMIN";
 
 export async function GET(request) {
   try {
     const session = await auth();
-const db = await getDB();
-    if (
-      !session?.user ||
-      session.user.role !== "ADMIN"
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized",
-        },
-        { status: 401 }
-      );
-    }
+    if (!adminOnly(session)) return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
 
-    const { searchParams } =
-      new URL(request.url);
+    const db = await getDB();
+    const p = new URL(request.url).searchParams;
+    const search = (p.get("search") || "").trim().slice(0, 100);
+    const status = (p.get("status") || "ALL").toUpperCase();
+    const memberId = p.get("memberId");
+    const includeMembers = p.get("includeMembers") === "true";
+    const page = Math.max(1, Number(p.get("page")) || 1);
+    const limit = Math.min(100, Math.max(1, Number(p.get("limit")) || 20));
 
-    const memberId =
-      searchParams.get("memberId");
-
-    const search =
-      searchParams.get("search")?.trim() || "";
-
-    const status =
-      searchParams.get("status") || "ALL";
-
-    const page = Math.max(
-      Number(
-        searchParams.get("page")
-      ) || 1,
-      1
-    );
-
-    const limit = Math.min(
-      Math.max(
-        Number(
-          searchParams.get("limit")
-        ) || 20,
-        1
-      ),
-      100
-    );
-
-    const skip =
-      (page - 1) * limit;
-
-    /*
-     * ========================================
-     * VALIDATE MEMBER ID
-     * ========================================
-     */
-
-    if (
-      memberId &&
-      !ObjectId.isValid(memberId)
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid member ID",
-        },
-        { status: 400 }
-      );
-    }
-
-    /*
-     * ========================================
-     * BASE MATCH
-     * ========================================
-     */
+    if (memberId && !ObjectId.isValid(memberId)) return NextResponse.json({ success: false, message: "Invalid member ID" }, { status: 400 });
+    if (status !== "ALL" && !STATUSES.includes(status)) return NextResponse.json({ success: false, message: "Invalid status" }, { status: 400 });
 
     const match = {};
-
-    if (memberId) {
-      match.memberId =
-        new ObjectId(memberId);
-    }
-
-    if (status !== "ALL") {
-      match.status = status;
-    }
-
-    /*
-     * ========================================
-     * AGGREGATION
-     * ========================================
-     */
+    if (status !== "ALL") match.status = status;
+    if (memberId) match.$or = [{ inviterMemberId: new ObjectId(memberId) }, { memberId: new ObjectId(memberId) }];
 
     const pipeline = [
-      {
-        $match: match,
-      },
-
-      /*
-       * Join member information
-       */
-      {
-        $lookup: {
-          from: "members",
-
-          localField: "memberId",
-
-          foreignField: "_id",
-
-          as: "member",
-        },
-      },
-
-      {
-        $unwind: {
-          path: "$member",
-
-          preserveNullAndEmptyArrays: true,
-        },
-      },
+      { $match: match },
+      { $set: { _inviterId: { $ifNull: ["$inviterMemberId", "$memberId"] } } },
+      { $lookup: { from: "members", localField: "_inviterId", foreignField: "_id", as: "_inviter" } },
+      { $unwind: { path: "$_inviter", preserveNullAndEmptyArrays: true } },
     ];
-
-    /*
-     * ========================================
-     * SEARCH
-     * ========================================
-     */
-
     if (search) {
-      pipeline.push({
-        $match: {
-          $or: [
-            {
-              code: {
-                $regex: search,
-                $options: "i",
-              },
-            },
-
-            {
-              "member.name": {
-                $regex: search,
-                $options: "i",
-              },
-            },
-
-            {
-              "member.email": {
-                $regex: search,
-                $options: "i",
-              },
-            },
-
-            {
-              "member.mobile": {
-                $regex: search,
-                $options: "i",
-              },
-            },
-          ],
-        },
-      });
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = { $regex: escaped, $options: "i" };
+      pipeline.push({ $match: { $or: [
+        { inviteToken: regex }, { guestName: regex }, { guestEmail: regex }, { guestMobile: regex },
+        { "guest.name": regex }, { "guest.email": regex }, { "guest.mobile": regex },
+        { "_inviter.name": regex }, { "_inviter.email": regex }, { "_inviter.mobile": regex },
+      ] } });
     }
 
-    /*
-     * ========================================
-     * TOTAL COUNT
-     * ========================================
-     */
+    const [countRows, invites, members] = await Promise.all([
+      db.collection("guest_invites").aggregate([...pipeline, { $count: "total" }]).toArray(),
+      db.collection("guest_invites").aggregate([...pipeline,
+        { $sort: { createdAt: -1, _id: -1 } }, { $skip: (page - 1) * limit }, { $limit: limit },
+        { $project: {
+          _id: 1, inviterMemberId: { $ifNull: ["$inviterMemberId", "$memberId"] },
+          guestUserId: 1, guestName: { $ifNull: ["$guestName", "$guest.name"] },
+          guestEmail: { $ifNull: ["$guestEmail", "$guest.email"] }, guestMobile: { $ifNull: ["$guestMobile", "$guest.mobile"] },
+          eventId: 1, eventName: 1, registrationId: 1, referralId: 1, inviteToken: 1, status: 1,
+          createdAt: 1, updatedAt: 1, registeredAt: 1, attendedAt: 1, convertedAt: 1,
+          inviterName: { $ifNull: ["$_inviter.name", "$_inviter.fullName"] }, inviterEmail: "$_inviter.email", inviterMobile: "$_inviter.mobile",
+        } },
+      ]).toArray(),
+      includeMembers ? db.collection("members").find({ isActive: { $ne: false } }, { projection: { name: 1, fullName: 1, email: 1, mobile: 1 } }).sort({ name: 1 }).limit(1000).toArray() : Promise.resolve(null),
+    ]);
 
-    const countResult =
-      await db
-        .collection("guest_passes")
-        .aggregate([
-          ...pipeline,
-
-          {
-            $count: "total",
-          },
-        ])
-        .toArray();
-
-    const total =
-      countResult[0]?.total || 0;
-
-    /*
-     * ========================================
-     * FETCH PASSES
-     * ========================================
-     */
-
-    const passes =
-      await db
-        .collection("guest_passes")
-        .aggregate([
-          ...pipeline,
-
-          {
-            $sort: {
-              createdAt: -1,
-            },
-          },
-
-          {
-            $skip: skip,
-          },
-
-          {
-            $limit: limit,
-          },
-
-          /*
-           * Only return fields
-           * needed by admin UI.
-           */
-          {
-            $project: {
-              _id: 1,
-
-              memberId: 1,
-
-              type: 1,
-
-              code: 1,
-
-              status: 1,
-
-              usedAt: 1,
-
-              usedBy: 1,
-
-              createdAt: 1,
-
-              updatedAt: 1,
-
-              memberName:
-                "$member.name",
-
-              memberEmail:
-                "$member.email",
-
-              memberMobile:
-                "$member.mobile",
-            },
-          },
-        ])
-        .toArray();
-
-    /*
-     * ========================================
-     * RESPONSE
-     * ========================================
-     */
-
+    const origin = new URL(request.url).origin;
+    const total = countRows[0]?.total || 0;
     return NextResponse.json({
       success: true,
-
-      passes: passes.map(
-        (pass) => ({
-          ...pass,
-
-          _id:
-            pass._id.toString(),
-
-          memberId:
-            pass.memberId.toString(),
-
-          usedBy:
-            pass.usedBy
-              ? pass.usedBy.toString()
-              : null,
-        })
-      ),
-
-      pagination: {
-        page,
-
-        limit,
-
-        total,
-
-        totalPages:
-          Math.ceil(
-            total / limit
-          ),
-      },
+      invites: invites.map((i) => ({
+        ...i, _id: i._id.toString(), inviterMemberId: i.inviterMemberId?.toString?.() || null,
+        guestUserId: i.guestUserId?.toString?.() || null, eventId: i.eventId?.toString?.() || null,
+        registrationId: i.registrationId?.toString?.() || null, referralId: i.referralId?.toString?.() || null,
+        inviteUrl: i.inviteToken ? `${origin}/guest-invite/${encodeURIComponent(i.inviteToken)}` : null,
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      ...(members ? { members: members.map((m) => ({ _id: m._id.toString(), name: m.name || m.fullName || "Unnamed member", email: m.email || "", mobile: m.mobile || "" })) } : {}),
     });
   } catch (error) {
-    console.error(
-      "GET GUEST PASSES ERROR:",
-      error
-    );
-
-    return NextResponse.json(
-      {
-        success: false,
-        message:
-          "Failed to fetch guest passes",
-      },
-      { status: 500 }
-    );
+    console.error("GET GUEST INVITES ERROR:", error);
+    return NextResponse.json({ success: false, message: "Failed to fetch guest invites" }, { status: 500 });
   }
 }
-
-/*
- * ==========================================
- * CREATE GUEST PASS
- * ==========================================
- *
- * Currently creates ONLY the
- * one-time FREE guest pass.
- */
 
 export async function POST(request) {
   try {
     const session = await auth();
+    if (!adminOnly(session)) return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
 
-    if (
-      !session?.user ||
-      session.user.role !== "ADMIN"
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized",
-        },
-        { status: 401 }
-      );
-    }
+    const body = await request.json();
+    const inviterId = String(body.inviterMemberId || body.memberId || "");
+    const guestName = String(body.guestName || "").trim();
+    const guestEmail = String(body.guestEmail || "").trim().toLowerCase();
+    const guestMobile = String(body.guestMobile || "").replace(/\D/g, "");
+    const eventId = body.eventId ? String(body.eventId) : "";
 
-    const body =
-      await request.json();
-
-    const memberId =
-      body.memberId;
-
-    /*
-     * ========================================
-     * VALIDATE MEMBER ID
-     * ========================================
-     */
-
-    if (!memberId) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Member is required",
-        },
-        { status: 400 }
-      );
-    }
-
-    if (
-      !ObjectId.isValid(memberId)
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Invalid member ID",
-        },
-        { status: 400 }
-      );
-    }
+    if (!ObjectId.isValid(inviterId)) return NextResponse.json({ success: false, message: "Choose the inviting member" }, { status: 400 });
+    if (!guestName) return NextResponse.json({ success: false, message: "Guest name is required" }, { status: 400 });
+    if (!guestEmail && !guestMobile) return NextResponse.json({ success: false, message: "Enter a guest mobile number or email" }, { status: 400 });
+    if (guestMobile && !/^[0-9]{10}$/.test(guestMobile)) return NextResponse.json({ success: false, message: "Enter a valid 10-digit mobile number" }, { status: 400 });
+    if (eventId && !ObjectId.isValid(eventId)) return NextResponse.json({ success: false, message: "Invalid event ID" }, { status: 400 });
 
     const db = await getDB();
+    const inviterMemberId = new ObjectId(inviterId);
+    const inviter = await db.collection("members").findOne({ _id: inviterMemberId });
+    if (!inviter) return NextResponse.json({ success: false, message: "Inviting member not found" }, { status: 404 });
 
-    const memberObjectId =
-      new ObjectId(memberId);
+    const event = eventId ? await db.collection("events").findOne({ _id: new ObjectId(eventId) }) : null;
+    if (eventId && !event) return NextResponse.json({ success: false, message: "Event not found" }, { status: 404 });
 
-    /*
-     * ========================================
-     * CHECK MEMBER
-     * ========================================
-     */
-
-    const member =
-      await db
-        .collection("members")
-        .findOne({
-          _id: memberObjectId,
-        });
-
-    if (!member) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Member not found",
-        },
-        { status: 404 }
-      );
-    }
-
-    /*
-     * ========================================
-     * CHECK FREE PASS
-     * ========================================
-     *
-     * A member can receive their
-     * FREE pass only once.
-     */
-
-    const existingFreePass =
-      await db
-        .collection("guest_passes")
-        .findOne({
-          memberId:
-            memberObjectId,
-
-          type: "FREE",
-        });
-
-    if (existingFreePass) {
-      return NextResponse.json(
-        {
-          success: false,
-
-          message:
-            "This member has already received their free guest pass.",
-        },
-        { status: 409 }
-      );
-    }
-
-    /*
-     * ========================================
-     * GENERATE CODE
-     * ========================================
-     */
-
-    const code =
-      `GP-${Date.now()
-        .toString(36)
-        .toUpperCase()}-${Math.random()
-        .toString(36)
-        .substring(2, 7)
-        .toUpperCase()}`;
-
-    const now =
-      new Date();
-
-    /*
-     * ========================================
-     * GUEST PASS
-     * ========================================
-     */
-
-    const guestPass = {
-      memberId:
-        memberObjectId,
-
-      type: "FREE",
-
-      code,
-
-      status: "AVAILABLE",
-
-      usedAt: null,
-
-      usedBy: null,
-
-      createdAt: now,
-
-      updatedAt: now,
+    const now = new Date();
+    const inviteToken = randomUUID();
+    const invite = {
+      inviterMemberId, guestUserId: null, guestName, guestEmail: guestEmail || null, guestMobile: guestMobile || null,
+      eventId: event?._id || null, eventName: event?.name || null, registrationId: null, referralId: null,
+      inviteToken, status: "INVITED", createdAt: now, updatedAt: now, registeredAt: null, attendedAt: null, convertedAt: null,
+      createdBy: session.user.id || session.user._id || null,
     };
-
-    /*
-     * ========================================
-     * INSERT
-     * ========================================
-     */
-
-    const result =
-      await db
-        .collection("guest_passes")
-        .insertOne(
-          guestPass
-        );
-
-    /*
-     * ========================================
-     * RESPONSE
-     * ========================================
-     */
-
-    return NextResponse.json(
-      {
-        success: true,
-
-        message:
-          "Free guest pass created successfully.",
-
-        guestPass: {
-          ...guestPass,
-
-          _id:
-            result.insertedId.toString(),
-
-          memberId:
-            guestPass.memberId.toString(),
-        },
-      },
-      {
-        status: 201,
-      }
-    );
+    const inserted = await db.collection("guest_invites").insertOne(invite);
+    const origin = new URL(request.url).origin;
+    return NextResponse.json({ success: true, message: "Guest invite created successfully", invite: {
+      ...invite, _id: inserted.insertedId.toString(), inviterMemberId: inviterMemberId.toString(),
+      inviterName: inviter.name || inviter.fullName || "Unnamed member",
+      inviteUrl: `${origin}/guest-invite/${encodeURIComponent(inviteToken)}`,
+    } }, { status: 201 });
   } catch (error) {
-    console.error(
-      "CREATE GUEST PASS ERROR:",
-      error
-    );
-
-    return NextResponse.json(
-      {
-        success: false,
-
-        message:
-          "Failed to create guest pass",
-      },
-      {
-        status: 500,
-      }
-    );
+    console.error("CREATE GUEST INVITE ERROR:", error);
+    return NextResponse.json({ success: false, message: "Failed to create guest invite" }, { status: 500 });
   }
 }

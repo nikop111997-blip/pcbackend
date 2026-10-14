@@ -29,7 +29,7 @@ const menu = [
     exact: true,
   },
   {
-    title: "Users",
+    title: "Members",
     href: "/dashboard/users",
     icon: Users,
   },
@@ -54,13 +54,8 @@ const menu = [
     icon: CreditCard,
   },
   {
-    title: "Referrals",
-    href: "/dashboard/referrals",
-    icon: GitBranch,
-  },
-  {
-    title: "Guest Passes",
-    href: "/dashboard/guest-passes",
+    title: "Guest Invites",
+    href: "/dashboard/guest-invites",
     icon: Ticket,
   },
   {
@@ -77,12 +72,7 @@ const menu = [
     title: "Payments",
     href: "/dashboard/payments",
     icon: Wallet,
-  },
-  {
-    title: "Rewards",
-    href: "/dashboard/rewards",
-    icon: Trophy,
-  },
+  }
 ];
 
 const matchPath = (pathname, href, exact = false) => {
