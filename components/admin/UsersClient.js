@@ -63,6 +63,9 @@ export default function UsersClient() {
   const [creatingMembership, setCreatingMembership] = useState(false);
   const [membershipError, setMembershipError] = useState("");
   const [membershipSuccess, setMembershipSuccess] = useState("");
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [paymentMessage, setPaymentMessage] = useState("");
+  const [paymentError, setPaymentError] = useState("");
   const [purpleMembershipInfo, setPurpleMembershipInfo] = useState({
     isFirstMembership: true,
     amount: 1499,
@@ -172,7 +175,7 @@ async function openMembershipModal(user) {
       setMembershipError("Member information is missing.");
       return;
     }
-    const isCharter = membershipPlan === "CHARTER_MEMBERSHIP";
+    const isCharter = membershipPlan === "CHARTER_MEMBERSHIP" || membershipPlan === "CHARTER_COACH";
     if (isCharter && !selectedClubId) {
       setMembershipError("Please select a club.");
       return;
@@ -248,6 +251,49 @@ async function openMembershipModal(user) {
       setCreatingMembership(false);
     }
   }
+  // Verify a submitted payment for newer registrations. Legacy accounts without
+  // payment fields continue to work and do not show this action.
+  async function verifyPayment(user) {
+    if (!user?._id || !user?.paymentReference) {
+      setPaymentError("A payment reference is not available for this member.");
+      return;
+    }
+    if (!window.confirm(`Verify payment reference "${user.paymentReference}" for ${user.name || "this member"}?`)) return;
+    try {
+      setVerifyingPayment(true);
+      setPaymentError("");
+      setPaymentMessage("");
+      const response = await fetch(`/api/admin/users/${user._id}/verify-payment`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ action: "verify" }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Failed to verify payment.");
+      const updatedUser = {
+        ...(data.user || {}),
+        paymentStatus: data.user?.paymentStatus || "VERIFIED",
+        registrationStatus: data.user?.registrationStatus || "ACTIVE",
+        isActive: data.user?.isActive ?? true,
+      };
+      setUsers((previous) => previous.map((item) =>
+        String(item._id) === String(user._id) ? { ...item, ...updatedUser } : item
+      ));
+      setSelectedUser((previous) =>
+        previous && String(previous._id) === String(user._id)
+          ? { ...previous, ...updatedUser }
+          : previous
+      );
+      setPaymentMessage(data.message || "Payment verified and member activated.");
+      await fetchUsers();
+    } catch (error) {
+      setPaymentError(error.message || "Failed to verify payment.");
+    } finally {
+      setVerifyingPayment(false);
+    }
+  }
+
   // Open role popup
   function openRoleModal(user) {
     setRoleUser(user);
@@ -490,7 +536,7 @@ async function openMembershipModal(user) {
       }
     }}
   >
-    <div className="my-auto w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-[#17111f] shadow-2xl">
+    <div className="my-auto w-full max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-[#17111f] shadow-2xl">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/10 px-6 py-5">
         <div>
@@ -526,6 +572,54 @@ async function openMembershipModal(user) {
               "—"}
           </p>
         </div>
+        {/* Legacy members may not have payment fields; only render this section when fields exist. */}
+        {(selectedUser?.paymentStatus != null ||
+          selectedUser?.paymentReference != null ||
+          selectedUser?.registrationStatus != null ||
+          selectedUser?.registrationPlan != null ||
+          selectedUser?.paymentAmount != null ||
+          selectedUser?.paymentSubmittedAt != null) && (
+          <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-white">Registration payment</h3>
+              <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                ["VERIFIED", "SUCCESS", "PAID"].includes(String(selectedUser?.paymentStatus || "").toUpperCase())
+                  ? "bg-[#b9d63b]/10 text-[#b9d63b]"
+                  : "bg-amber-500/10 text-amber-300"
+              }`}>
+                {selectedUser?.paymentStatus || "No payment status"}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+              <PaymentDetail label="Plan" value={selectedUser?.registrationPlan} />
+              <PaymentDetail label="Amount" value={
+                selectedUser?.paymentAmount != null
+                  ? `₹${Number(selectedUser.paymentAmount).toLocaleString("en-IN")}`
+                  : selectedUser?.amount != null
+                    ? `₹${Number(selectedUser.amount).toLocaleString("en-IN")}`
+                    : null
+              } />
+              <PaymentDetail label="Payment reference" value={selectedUser?.paymentReference} />
+              <PaymentDetail label="Registration status" value={selectedUser?.registrationStatus} />
+              <PaymentDetail label="Payment submitted" value={formatDate(selectedUser?.paymentSubmittedAt || selectedUser?.paymentReferenceSubmittedAt)} />
+              <PaymentDetail label="Payment verified" value={formatDate(selectedUser?.paymentVerifiedAt)} />
+            </div>
+            {paymentError && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">{paymentError}</p>}
+            {paymentMessage && <p role="status" className="rounded-lg bg-[#b9d63b]/10 px-3 py-2 text-xs text-[#b9d63b]">{paymentMessage}</p>}
+            {selectedUser?.paymentReference &&
+              !["VERIFIED", "SUCCESS", "PAID"].includes(String(selectedUser?.paymentStatus || "").toUpperCase()) && (
+              <button
+                type="button"
+                onClick={() => verifyPayment(selectedUser)}
+                disabled={verifyingPayment}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#b9d63b] px-4 py-3 text-sm font-semibold text-black transition hover:bg-[#c7e34d] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Check size={16} />
+                {verifyingPayment ? "Verifying payment..." : "Verify payment and activate member"}
+              </button>
+            )}
+          </div>
+        )}
         {/* Membership plan selection */}
         <div>
           <p className="mb-3 text-sm font-medium text-white/70">
@@ -606,16 +700,42 @@ async function openMembershipModal(user) {
                 )}
               </div>
               <p className="mt-4 text-2xl font-bold text-[#b9d63b]">
-                ₹15,999
+                ₹14,999
               </p>
               <p className="mt-1 text-xs text-white/40">
-                Valid for 1 year · Maximum 25 per club
+                Valid for 1 year · Maximum 150 per club
               </p>
+            </button>
+            {/* Charter Coach */}
+            <button
+              type="button"
+              onClick={() => {
+                setMembershipPlan("CHARTER_COACH");
+                setSelectedClubId("");
+                setClubSearch("");
+                setMembershipError("");
+              }}
+              disabled={creatingMembership}
+              className={`rounded-xl border p-4 text-left transition ${
+                membershipPlan === "CHARTER_COACH"
+                  ? "border-[#b9d63b] bg-[#b9d63b]/[0.08]"
+                  : "border-white/10 bg-white/[0.02] hover:border-white/20"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-white">Charter Coach</p>
+                  <p className="mt-1 text-xs text-white/40">Club-specific charter coach plan</p>
+                </div>
+                {membershipPlan === "CHARTER_COACH" && <Check size={18} className="shrink-0 text-[#b9d63b]" />}
+              </div>
+              <p className="mt-4 text-2xl font-bold text-[#b9d63b]">₹14,999</p>
+              <p className="mt-1 text-xs text-white/40">Valid for 1 year · Shared club limit of 150</p>
             </button>
           </div>
         </div>
         {/* Charter club selection */}
-        {membershipPlan === "CHARTER_MEMBERSHIP" && (
+        {(membershipPlan === "CHARTER_MEMBERSHIP" || membershipPlan === "CHARTER_COACH") && (
           <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-4">
             <div>
               <h3 className="text-sm font-semibold text-white">
@@ -680,7 +800,7 @@ async function openMembershipModal(user) {
                       club.charterMemberCount ?? 0
                     );
                     const slotsRemaining = Number(
-                      club.slotsRemaining ?? Math.max(0, 25 - memberCount)
+                      club.slotsRemaining ?? Math.max(0, 150 - memberCount)
                     );
                     const available =
                       club.isAvailable === true &&
@@ -730,7 +850,7 @@ async function openMembershipModal(user) {
                             Charter members
                           </span>
                           <span className="text-xs font-medium text-white/70">
-                            {memberCount}/25
+                            {memberCount}/150
                           </span>
                         </div>
                         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
@@ -741,7 +861,7 @@ async function openMembershipModal(user) {
                             style={{
                               width: `${Math.min(
                                 100,
-                                (memberCount / 25) * 100
+                                (memberCount / 150) * 100
                               )}%`,
                             }}
                           />
@@ -795,11 +915,11 @@ async function openMembershipModal(user) {
           </p>
           <div className="mt-1 flex items-baseline justify-between gap-3">
             <p className="text-2xl font-bold text-[#b9d63b]">
-              {membershipPlan === "CHARTER_MEMBERSHIP"
-                ? "₹15,999"
+              {(membershipPlan === "CHARTER_MEMBERSHIP" || membershipPlan === "CHARTER_COACH")
+                ? "₹14,999"
                 : `₹${purpleMembershipInfo.amount.toLocaleString("en-IN")}`}
             </p>
-            {membershipPlan === "CHARTER_MEMBERSHIP" && (
+            {(membershipPlan === "CHARTER_MEMBERSHIP" || membershipPlan === "CHARTER_COACH") && (
               <span className="text-xs text-white/40">
                 Per year
               </span>
@@ -812,7 +932,7 @@ async function openMembershipModal(user) {
                 : "Renewal price. First-membership benefits are not included."}
             </p>
           )}
-          {membershipPlan === "CHARTER_MEMBERSHIP" && (
+          {(membershipPlan === "CHARTER_MEMBERSHIP" || membershipPlan === "CHARTER_COACH") && (
             <p className="mt-2 text-xs text-white/50">
               Includes community event volunteer access.
             </p>
@@ -852,7 +972,7 @@ async function openMembershipModal(user) {
             disabled={
               creatingMembership ||
               !!membershipSuccess ||
-              (membershipPlan === "CHARTER_MEMBERSHIP" &&
+              ((membershipPlan === "CHARTER_MEMBERSHIP" || membershipPlan === "CHARTER_COACH") &&
                 (!selectedClubId ||
                   !charterClubs.some((club) => {
                     const slotsRemaining = Number(
@@ -870,9 +990,11 @@ async function openMembershipModal(user) {
           >
             {creatingMembership
               ? "Activating..."
-              : membershipPlan === "CHARTER_MEMBERSHIP"
-                ? "Activate Charter · ₹15,999"
-                : `Activate · ₹${purpleMembershipInfo.amount.toLocaleString("en-IN")}`}
+              : membershipPlan === "CHARTER_COACH"
+                ? "Activate Charter Coach · ₹14,999"
+                : membershipPlan === "CHARTER_MEMBERSHIP"
+                  ? "Activate Charter · ₹14,999"
+                  : `Activate · ₹${purpleMembershipInfo.amount.toLocaleString("en-IN")}`}
           </button>
         </div>
       </div>
@@ -1028,6 +1150,28 @@ async function openMembershipModal(user) {
     </>
   );
 }
+function PaymentDetail({ label, value }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[10px] uppercase tracking-wider text-white/35">{label}</p>
+      <p className="mt-1 break-words text-xs text-white/75">{value || "Not available"}</p>
+    </div>
+  );
+}
+
+function formatDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 function StatCard({ icon, label, value }) {
   return (
     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">

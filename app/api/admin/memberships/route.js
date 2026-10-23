@@ -13,16 +13,25 @@ const PLANS = {
     durationMonths: 1,
   },
   CHARTER_MEMBERSHIP: {
-    amount: 15999,
+    amount: 14999,
+    durationYears: 1,
+  },
+  CHARTER_COACH: {
+    amount: 14999,
     durationYears: 1,
   },
 };
 
-const MAX_CHARTER_MEMBERS_PER_CLUB = 25;
+const MAX_CHARTER_MEMBERS_PER_CLUB = 150;
+
+const CHARTER_PLANS = [
+  "CHARTER_MEMBERSHIP",
+  "CHARTER_COACH",
+];
 
 const HISTORY_PLANS = [
   "PURPLE_MEMBERSHIP",
-  "CHARTER_MEMBERSHIP",
+  ...CHARTER_PLANS,
 ];
 
 function errorResponse(message, status = 400) {
@@ -44,10 +53,8 @@ function serializeMembership(item) {
 }
 
 /**
- * Memberships without an endDate are treated as valid legacy
- * memberships until their status is explicitly changed.
- *
- * New memberships always receive an endDate.
+ * Active memberships must not have expired.
+ * Legacy memberships without endDate remain valid.
  */
 function validMembershipQuery(now = new Date()) {
   return {
@@ -110,7 +117,7 @@ async function getEligibility(
 /**
  * GET /api/admin/memberships
  *
- * Optional query parameters:
+ * Query parameters:
  * status=all
  * search=
  * page=1
@@ -130,8 +137,12 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
 
-    const search = searchParams.get("search")?.trim() || "";
-    const status = searchParams.get("status") || "all";
+    const search =
+      searchParams.get("search")?.trim() || "";
+
+    const status =
+      searchParams.get("status") || "all";
+
     const memberId = searchParams.get("memberId");
 
     const parsedPage = Number.parseInt(
@@ -264,7 +275,9 @@ export async function GET(request) {
           item.status,
           item.clubId,
         ].some((value) =>
-          String(value || "").toLowerCase().includes(term)
+          String(value || "")
+            .toLowerCase()
+            .includes(term)
         );
       });
     }
@@ -286,7 +299,7 @@ export async function GET(request) {
         const charterMemberCount =
           await memberships.countDocuments({
             clubId: club._id,
-            plan: "CHARTER_MEMBERSHIP",
+            plan: { $in: CHARTER_PLANS },
             ...validMembershipQuery(),
           });
 
@@ -351,11 +364,16 @@ export async function GET(request) {
  *   plan: "CHARTER_MEMBERSHIP",
  *   clubId
  * }
+ *
+ * Charter Coach:
+ * {
+ *   memberId,
+ *   plan: "CHARTER_COACH",
+ *   clubId
+ * }
  */
 export async function POST(request) {
-  let db;
   let members;
-  let memberships;
   let memberObjectId;
   let claimedBenefits = false;
   let benefitMembershipId = null;
@@ -395,23 +413,23 @@ export async function POST(request) {
       return errorResponse("Invalid membership plan.", 400);
     }
 
-    const isCharter = plan === "CHARTER_MEMBERSHIP";
+    const isCharter = CHARTER_PLANS.includes(plan);
 
     if (
       isCharter &&
       (!clubId || !ObjectId.isValid(clubId))
     ) {
       return errorResponse(
-        "Select a valid club for Charter Membership.",
+        "Select a valid club for this Charter plan.",
         400
       );
     }
 
-    db = await getDB();
+    const db = await getDB();
 
     members = db.collection("members");
-    memberships = db.collection("memberships");
 
+    const memberships = db.collection("memberships");
     const clubs = db.collection("clubs");
 
     memberObjectId = new ObjectId(memberId);
@@ -426,11 +444,6 @@ export async function POST(request) {
       return errorResponse("Member not found.", 404);
     }
 
-    /*
-     * Check current memberships using validity dates.
-     * An ACTIVE record with an endDate in the past does
-     * not count as a valid membership.
-     */
     const activeMemberships = await memberships
       .find({
         memberId: memberObjectId,
@@ -445,21 +458,16 @@ export async function POST(request) {
     );
 
     const activeCharter = activeMemberships.find(
-      (item) => item.plan === "CHARTER_MEMBERSHIP"
+      (item) => CHARTER_PLANS.includes(item.plan)
     );
 
     const otherActiveMembership = activeMemberships.find(
       (item) =>
         item.plan !== "PURPLE_MEMBERSHIP" &&
-        item.plan !== "CHARTER_MEMBERSHIP" &&
+        !CHARTER_PLANS.includes(item.plan) &&
         item.plan
     );
 
-    /*
-     * RULE 1:
-     * A valid Purple Membership blocks another Purple
-     * Membership. The admin must wait until it expires.
-     */
     if (!isCharter && activePurple) {
       return errorResponse(
         "This member already has a valid Purple Membership. Another Purple Membership can be activated only after the current one expires.",
@@ -467,14 +475,9 @@ export async function POST(request) {
       );
     }
 
-    /*
-     * RULE 2:
-     * Do not allow duplicate Charter memberships or
-     * memberships that conflict with other active plans.
-     */
     if (activeCharter) {
       return errorResponse(
-        "This member already has a valid Charter Membership.",
+        "This member already has a valid Charter Membership or Charter Coach plan.",
         409
       );
     }
@@ -486,10 +489,6 @@ export async function POST(request) {
       );
     }
 
-    /*
-     * Charter is allowed to replace a valid Purple
-     * Membership, so the upgrade is checked separately.
-     */
     let club = null;
 
     if (isCharter) {
@@ -513,23 +512,18 @@ export async function POST(request) {
 
       const charterCount = await memberships.countDocuments({
         clubId: club._id,
-        plan: "CHARTER_MEMBERSHIP",
+        plan: { $in: CHARTER_PLANS },
         ...validMembershipQuery(now),
       });
 
       if (charterCount >= MAX_CHARTER_MEMBERS_PER_CLUB) {
         return errorResponse(
-          "This club has reached its limit of 25 active Charter Members.",
+          "This club has reached its limit of 150 active Charter Members and Charter Coaches.",
           409
         );
       }
     }
 
-    /*
-     * Determine first-ever membership across BOTH plans.
-     * A previous Purple membership means a Charter upgrade
-     * must not grant the first-membership benefits again.
-     */
     const eligibility = await getEligibility(
       members,
       memberships,
@@ -538,11 +532,6 @@ export async function POST(request) {
 
     let isFirstMembership = eligibility.isFirstMembership;
 
-    /*
-     * Atomically claim the first-membership benefits on
-     * the member document. This reduces the chance that
-     * concurrent requests grant benefits twice.
-     */
     const membershipId = new ObjectId();
 
     if (isFirstMembership) {
@@ -574,21 +563,21 @@ export async function POST(request) {
     }
 
     const amount = isCharter
-      ? PLANS.CHARTER_MEMBERSHIP.amount
+      ? PLANS[plan].amount
       : isFirstMembership
         ? PLANS.PURPLE_MEMBERSHIP.firstAmount
         : PLANS.PURPLE_MEMBERSHIP.renewalAmount;
 
-    /*
-     * New Purple membership: one calendar month.
-     * Charter membership: one calendar year.
-     */
     const endDate = new Date(now);
 
     if (isCharter) {
-      endDate.setFullYear(endDate.getFullYear() + 1);
+      endDate.setFullYear(
+        endDate.getFullYear() + 1
+      );
     } else {
-      endDate.setMonth(endDate.getMonth() + 1);
+      endDate.setMonth(
+        endDate.getMonth() + 1
+      );
     }
 
     const membershipDocument = {
@@ -629,14 +618,12 @@ export async function POST(request) {
       };
 
       membershipDocument.isCommunityEventVolAccess = true;
-    } else {
-     
+
+      if (plan === "CHARTER_COACH") {
+        membershipDocument.charterCoach = true;
+      }
     }
 
-    /*
-     * For a Charter upgrade, deactivate the current valid
-     * Purple Membership only after Charter validation.
-     */
     if (isCharter && activePurple) {
       const updateResult = await memberships.updateOne(
         {
@@ -655,7 +642,7 @@ export async function POST(request) {
             endDate: now,
             updatedAt: now,
             upgradedAt: now,
-            upgradedToPlan: "CHARTER_MEMBERSHIP",
+            upgradedToPlan: plan,
           },
         }
       );
@@ -689,21 +676,17 @@ export async function POST(request) {
       deactivatedPurple = activePurple;
     }
 
-    /*
-     * Insert without MongoDB transactions.
-     */
     try {
       await memberships.insertOne(membershipDocument);
       createdMembershipId = membershipId;
     } catch (insertError) {
-      // Best-effort restore of the Purple membership.
       if (deactivatedPurple) {
         await memberships.updateOne(
           {
             _id: deactivatedPurple._id,
             memberId: memberObjectId,
             status: "INACTIVE",
-            upgradedToPlan: "CHARTER_MEMBERSHIP",
+            upgradedToPlan: plan,
           },
           {
             $set: {
@@ -745,13 +728,16 @@ export async function POST(request) {
       ? "First-membership T-shirt and body assessment included."
       : "First-membership benefits have already been used.";
 
-    const message = isCharter
-      ? `Charter Membership activated for ₹${amount.toLocaleString("en-IN")}/year. ${benefitsText}`
-      : `Purple Membership activated for ₹${amount.toLocaleString("en-IN")} for one month. ${
-          isFirstMembership
-            ? "T-shirt and body assessment included."
-            : "No additional T-shirt or body assessment is included."
-        }`;
+    const message =
+      plan === "CHARTER_COACH"
+        ? `Charter Coach activated for ₹${amount.toLocaleString("en-IN")}/year. ${benefitsText}`
+        : isCharter
+          ? `Charter Membership activated for ₹${amount.toLocaleString("en-IN")}/year. ${benefitsText}`
+          : `Purple Membership activated for ₹${amount.toLocaleString("en-IN")} for one month. ${
+              isFirstMembership
+                ? "T-shirt and body assessment included."
+                : "No additional T-shirt or body assessment is included."
+            }`;
 
     return NextResponse.json(
       {
@@ -775,10 +761,6 @@ export async function POST(request) {
   } catch (error) {
     console.error("ADMIN MEMBERSHIPS POST ERROR:", error);
 
-    /*
-     * Best-effort cleanup if an error occurs after claiming
-     * benefits but before the membership is created.
-     */
     if (
       claimedBenefits &&
       !createdMembershipId &&
