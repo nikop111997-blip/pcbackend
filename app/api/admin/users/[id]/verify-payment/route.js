@@ -62,15 +62,7 @@ export async function PATCH(request, { params }) {
       );
     }
 
-    if (!member.paymentReference) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Payment reference is missing.",
-        },
-        { status: 400 }
-      );
-    }
+  
 
     const now = new Date();
 

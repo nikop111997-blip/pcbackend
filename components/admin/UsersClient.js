@@ -254,10 +254,7 @@ async function openMembershipModal(user) {
   // Verify a submitted payment for newer registrations. Legacy accounts without
   // payment fields continue to work and do not show this action.
   async function verifyPayment(user) {
-    if (!user?._id || !user?.paymentReference) {
-      setPaymentError("A payment reference is not available for this member.");
-      return;
-    }
+    
     if (!window.confirm(`Verify payment reference "${user.paymentReference}" for ${user.name || "this member"}?`)) return;
     try {
       setVerifyingPayment(true);
@@ -606,8 +603,7 @@ async function openMembershipModal(user) {
             </div>
             {paymentError && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">{paymentError}</p>}
             {paymentMessage && <p role="status" className="rounded-lg bg-[#b9d63b]/10 px-3 py-2 text-xs text-[#b9d63b]">{paymentMessage}</p>}
-            {selectedUser?.paymentReference &&
-              !["VERIFIED", "SUCCESS", "PAID"].includes(String(selectedUser?.paymentStatus || "").toUpperCase()) && (
+         
               <button
                 type="button"
                 onClick={() => verifyPayment(selectedUser)}
@@ -617,7 +613,7 @@ async function openMembershipModal(user) {
                 <Check size={16} />
                 {verifyingPayment ? "Verifying payment..." : "Verify payment and activate member"}
               </button>
-            )}
+            
           </div>
         )}
         {/* Membership plan selection */}
