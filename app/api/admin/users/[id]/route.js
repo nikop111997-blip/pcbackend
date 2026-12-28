@@ -33,7 +33,7 @@ export async function GET(request, { params }) {
       );
     }
 
-    const db = await getDB();
+    const db = await getDB('purple');
 
     const memberId = new ObjectId(id);
 
@@ -119,16 +119,14 @@ export async function GET(request, { params }) {
     return NextResponse.json({
       success: true,
 
-      member: {
-        ...member,
-
-        _id: member._id.toString(),
-
-        referredBy:
-          member.referredBy
-            ? member.referredBy.toString()
-            : null,
-      },
+   member: {
+  ...member,
+  _id: member._id.toString(),
+  role: member.role || "USER",
+  referredBy: member.referredBy
+    ? member.referredBy.toString()
+    : null,
+},
 
       membership: membership
         ? {

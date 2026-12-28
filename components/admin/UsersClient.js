@@ -38,7 +38,12 @@ const ROLE_OPTIONS = [
   },
 ];
 function formatRole(role) {
-  return (role || "USER").replaceAll("_", " ");
+  const safeRole =
+    typeof role === "string" && role.trim()
+      ? role
+      : "USER";
+
+  return safeRole.replaceAll("_", " ");
 }
 export default function UsersClient() {
   const [users, setUsers] = useState([]);
@@ -294,7 +299,11 @@ async function openMembershipModal(user) {
   // Open role popup
   function openRoleModal(user) {
     setRoleUser(user);
-    setSelectedRole(user?.role || "USER");
+    setSelectedRole(
+  typeof user?.role === "string" && user.role.trim()
+    ? user.role
+    : "USER"
+);
     setRoleError("");
     setRoleSuccess("");
     setRoleModal(true);
@@ -313,7 +322,12 @@ async function openMembershipModal(user) {
       setRoleError("Member information is missing.");
       return;
     }
-    if (selectedRole === (roleUser.role || "USER")) {
+    const currentRole =
+  typeof roleUser?.role === "string" && roleUser.role.trim()
+    ? roleUser.role
+    : "USER";
+
+if (selectedRole === currentRole) {
       setRoleError("Please select a different role.");
       return;
     }
@@ -1253,14 +1267,6 @@ function UserRow({ user, onMembership, onRole }) {
             <Eye size={14} />
             View
           </Link>
-          <button
-            type="button"
-            onClick={onMembership}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#b9d63b]/20 bg-[#b9d63b]/5 px-3 py-2 text-xs text-[#b9d63b] transition hover:bg-[#b9d63b]/10"
-          >
-            <CreditCard size={14} />
-            Membership
-          </button>
           <button
             type="button"
             onClick={onRole}

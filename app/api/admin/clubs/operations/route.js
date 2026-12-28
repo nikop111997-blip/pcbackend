@@ -14,33 +14,90 @@ export async function GET() {
     }
 
     const db = await getDB();
+    const now = new Date();
 
-    const [clubs, members] = await Promise.all([
-      db.collection("clubs")
-        .find({})
-        .sort({ createdAt: -1 })
-        .toArray(),
+    const [clubs, charterMemberships] = await Promise.all([
+      db.collection("clubs").find({}).sort({ createdAt: -1 }).toArray(),
 
-      db.collection("members")
+      // Active, unexpired Charter Coach memberships
+      db.collection("memberships")
         .find(
           {
-            role: {
-              $in: ["SUPERCOACH", "COACH", "CHARTER_COACH"],
-            },
+            plan: "CHARTER_COACH",
+            status: "ACTIVE",
+            startDate: { $not: { $gt: now } },
+            $or: [{ endDate: null }, { endDate: { $gt: now } }],
           },
-          {
-            projection: {
-              name: 1,
-              email: 1,
-              mobile: 1,
-              role: 1,
-              isActive: 1,
-            },
-          }
+          { projection: { memberId: 1, clubId: 1 } }
         )
-        .sort({ name: 1 })
         .toArray(),
     ]);
+
+    // memberId -> set of charter club ids
+    const charterClubsByMember = new Map();
+
+    for (const { memberId, clubId } of charterMemberships) {
+      if (!memberId) continue;
+
+      const key = String(memberId);
+
+      if (!charterClubsByMember.has(key)) {
+        charterClubsByMember.set(key, new Set());
+      }
+
+      if (clubId) charterClubsByMember.get(key).add(String(clubId));
+    }
+
+    const charterMemberIds = charterMemberships
+      .map((membership) => membership.memberId)
+      .filter(Boolean);
+
+    const members = await db
+      .collection("members")
+      .find(
+        {
+          $or: [
+            { role: { $in: ["SUPERCOACH", "COACH"] } },
+            { _id: { $in: charterMemberIds } },
+          ],
+        },
+        {
+          projection: {
+            name: 1,
+            email: 1,
+            mobile: 1,
+            role: 1,
+            isActive: 1,
+          },
+        }
+      )
+      .sort({ name: 1 })
+      .toArray();
+
+    const toPerson = (member, role) => ({
+      _id: member._id.toString(),
+      name: member.name || "Unnamed Member",
+      email: member.email || "",
+      mobile: member.mobile || "",
+      role,
+      isActive: member.isActive !== false,
+      charterClubIds: [
+        ...(charterClubsByMember.get(member._id.toString()) || []),
+      ],
+    });
+
+    const superCoaches = [];
+    const coaches = [];
+
+    for (const member of members) {
+      if (member.role === "SUPERCOACH") {
+        superCoaches.push(toPerson(member, "SUPERCOACH"));
+      } else if (charterClubsByMember.has(member._id.toString())) {
+        coaches.push(toPerson(member, "CHARTER_COACH"));
+      } else {
+        coaches.push(toPerson(member, "COACH"));
+      }
+    }
 
     return NextResponse.json({
       success: true,
@@ -54,41 +111,14 @@ export async function GET() {
           ? club.coachIds.map(String)
           : [],
       })),
-
-      superCoaches: members
-        .filter((member) => member.role === "SUPERCOACH")
-        .map((member) => ({
-          _id: member._id.toString(),
-          name: member.name || "Unnamed Member",
-          email: member.email || "",
-          mobile: member.mobile || "",
-          role: member.role,
-          isActive: member.isActive !== false,
-        })),
-
-      coaches: members
-        .filter(
-          (member) =>
-            member.role === "COACH" ||
-            member.role === "CHARTER_COACH"
-        )
-        .map((member) => ({
-          _id: member._id.toString(),
-          name: member.name || "Unnamed Member",
-          email: member.email || "",
-          mobile: member.mobile || "",
-          role: member.role,
-          isActive: member.isActive !== false,
-        })),
+      superCoaches,
+      coaches,
     });
   } catch (error) {
     console.error("GET CLUB OPERATIONS ERROR:", error);
 
     return NextResponse.json(
-      {
-        success: false,
-        message: "Failed to load club operations.",
-      },
+      { success: false, message: "Failed to load club operations." },
       { status: 500 }
     );
   }

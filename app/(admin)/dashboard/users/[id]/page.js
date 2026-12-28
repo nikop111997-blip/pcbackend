@@ -82,9 +82,18 @@ export default async function MemberDetailsPage({ params }) {
     guestInvites,
     referrals,
   ] = await Promise.all([
-    db.collection("members").findOne({
-      _id: memberObjectId,
-    }),
+    // Never send secrets to the browser.
+    db.collection("members").findOne(
+      { _id: memberObjectId },
+      {
+        projection: {
+          password: 0,
+          passwordHash: 0,
+          otp: 0,
+          resetToken: 0,
+        },
+      }
+    ),
 
     db.collection("memberships")
       .find({ memberId: memberObjectId })
@@ -314,6 +323,14 @@ export default async function MemberDetailsPage({ params }) {
   const data = {
     member: serialize({
       ...member,
+      // Always a string, so the client never renders the profile object.
+      role: String(
+        member.role ||
+          (typeof member.profile === "string"
+            ? member.profile
+            : member.profile?.role) ||
+          "USER"
+      ),
       assignedCoachId,
       referrerId: referrerId
         ? idString(referrerId)

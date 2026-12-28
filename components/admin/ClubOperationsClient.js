@@ -31,6 +31,7 @@ export default function ClubOperationsClient() {
   const [selectedClub, setSelectedClub] = useState(null);
   const [headId, setHeadId] = useState("");
   const [coachIds, setCoachIds] = useState([]);
+  const [coachSearch, setCoachSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [success, setSuccess] = useState("");
@@ -69,6 +70,7 @@ export default function ClubOperationsClient() {
     setSelectedClub(club);
     setHeadId(club.superCoachId || "");
     setCoachIds(club.coachIds || []);
+    setCoachSearch("");
     setSaveError("");
     setSuccess("");
   }
@@ -173,11 +175,22 @@ export default function ClubOperationsClient() {
 
     return (
       !query ||
-      club.name.toLowerCase().includes(query) ||
-      club.city.toLowerCase().includes(query) ||
-      club.area.toLowerCase().includes(query)
+      [club.name, club.city, club.area].some((value) =>
+        String(value || "").toLowerCase().includes(query)
+      )
     );
   });
+
+  // Coach search: name, email, mobile or role
+  const activeCoaches = coaches.filter((coach) => coach.isActive);
+  const coachQuery = coachSearch.trim().toLowerCase();
+  const visibleCoaches = activeCoaches.filter(
+    (coach) =>
+      !coachQuery ||
+      [coach.name, coach.email, coach.mobile, ROLE_LABELS[coach.role]].some(
+        (value) => String(value || "").toLowerCase().includes(coachQuery)
+      )
+  );
 
   function memberName(id, members) {
     return members.find((member) => member._id === id)?.name ||
@@ -258,7 +271,7 @@ export default function ClubOperationsClient() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
           {filteredClubs.map((club) => (
             <article
               key={club._id}
@@ -447,8 +460,44 @@ export default function ClubOperationsClient() {
                   Select up to five active Coaches or Charter Coaches.
                 </p>
 
-                <div className="space-y-2">
-                  {coaches.filter((coach) => coach.isActive).map((coach) => {
+                {/* Selected coaches */}
+                {coachIds.length > 0 && (
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {coachIds.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => toggleCoach(id)}
+                        disabled={saving}
+                        aria-label={`Remove ${memberName(id, coaches)}`}
+                        className="inline-flex items-center gap-2 rounded-lg border border-[#b9d63b]/40 bg-[#b9d63b]/[0.08] px-3 py-2 text-xs"
+                      >
+                        {memberName(id, coaches)}
+                        <X size={14} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Coach search */}
+                <div className="relative mb-3">
+                  <Search
+                    size={17}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30"
+                  />
+                  <input
+                    type="text"
+                    value={coachSearch}
+                    onChange={(event) => setCoachSearch(event.target.value)}
+                    placeholder="Search coach by name, email or mobile..."
+                    aria-label="Search coaches"
+                    disabled={saving}
+                    className="h-11 w-full rounded-xl border border-white/10 bg-black/20 pl-10 pr-4 text-sm outline-none placeholder:text-white/30 focus:border-[#b9d63b]/50"
+                  />
+                </div>
+
+                <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                  {visibleCoaches.map((coach) => {
                     const checked = coachIds.includes(coach._id);
                     const isHead = coach._id === headId;
                     const disabled =
@@ -498,9 +547,11 @@ export default function ClubOperationsClient() {
                   })}
                 </div>
 
-                {coaches.filter((coach) => coach.isActive).length === 0 && (
+                {visibleCoaches.length === 0 && (
                   <p className="rounded-xl border border-white/10 p-4 text-sm text-white/40">
-                    No active Coaches or Charter Coaches found.
+                    {activeCoaches.length === 0
+                      ? "No active Coaches or Charter Coaches found."
+                      : "No coaches match your search."}
                   </p>
                 )}
               </section>
