@@ -37,7 +37,7 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Build and push image
+      # Build and push Docker image
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v6
         with:
@@ -47,7 +47,7 @@ jobs:
             ghcr.io/nikop111997-blip/pcbackend:latest
             ghcr.io/nikop111997-blip/pcbackend:${{ github.sha }}
 
-      # Deploy to VPS using password
+      # Deploy to VPS
       - name: Deploy to VPS
         uses: appleboy/ssh-action@v1.2.2
         with:
@@ -61,21 +61,85 @@ jobs:
           script: |
             set -e
 
+            IMAGE="ghcr.io/nikop111997-blip/pcbackend:${{ github.sha }}"
+            CONTAINER="pcbackend-app"
+            BACKUP="pcbackend-app-backup"
+            ENV_FILE="/opt/pcbackend/.env"
+
             echo "Starting PC Backend deployment..."
 
-            docker pull ghcr.io/nikop111997-blip/pcbackend:latest
+            # Verify environment file
+            if [ ! -f "$ENV_FILE" ]; then
+              echo "ERROR: Environment file not found: $ENV_FILE"
+              exit 1
+            fi
 
-            docker rm -f pcbackend-app 2>/dev/null || true
+            # Pull latest commit image
+            docker pull "$IMAGE"
 
-            docker run -d \
-              --name pcbackend-app \
+            # Remove any previous backup
+            docker rm -f "$BACKUP" 2>/dev/null || true
+
+            # Stop and rename existing container
+            if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+              docker stop "$CONTAINER" || true
+              docker rename "$CONTAINER" "$BACKUP"
+            fi
+
+            # Start new container
+            if docker run -d \
+              --name "$CONTAINER" \
               --restart unless-stopped \
               -p 4000:3000 \
-              --env-file /opt/pcbackend/.env \
-              ghcr.io/nikop111997-blip/pcbackend:latest
+              --env-file "$ENV_FILE" \
+              "$IMAGE"; then
 
-            echo "Deployment completed!"
+              echo "Container started. Checking application..."
 
-            docker ps --filter name=pcbackend-app
+              # Wait for application to become available
+              HEALTHY=0
 
-            docker image prune -f
+              for i in $(seq 1 30); do
+                if curl -fsS http://127.0.0.1:4000/ >/dev/null 2>&1; then
+                  HEALTHY=1
+                  break
+                fi
+
+                sleep 2
+              done
+
+              if [ "$HEALTHY" -eq 1 ]; then
+                echo "Deployment successful!"
+
+                docker rm -f "$BACKUP" 2>/dev/null || true
+
+                docker ps --filter "name=$CONTAINER"
+
+                docker image prune -f
+              else
+                echo "New application failed health check."
+                docker logs "$CONTAINER" || true
+
+                docker rm -f "$CONTAINER" || true
+
+                # Restore previous container
+                if docker ps -a --format '{{.Names}}' | grep -qx "$BACKUP"; then
+                  docker rename "$BACKUP" "$CONTAINER"
+                  docker start "$CONTAINER"
+                  echo "Previous container restored."
+                fi
+
+                exit 1
+              fi
+
+            else
+              echo "Failed to start new container."
+
+              # Restore previous container
+              if docker ps -a --format '{{.Names}}' | grep -qx "$BACKUP"; then
+                docker rename "$BACKUP" "$CONTAINER"
+                docker start "$CONTAINER"
+              fi
+
+              exit 1
+            fi
