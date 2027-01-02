@@ -18,6 +18,7 @@ import {
   X,
   Building,
   ChevronDown,
+  Shirt,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 
@@ -62,6 +63,11 @@ const menu = [
     title: "Attendance",
     href: "/dashboard/attendance",
     icon: QrCode,
+  },
+   {
+    title: "Benefits",
+    href: "/dashboard/first-membership-benefits",
+    icon: Shirt,
   },
   {
     title: "Events",
